@@ -1,0 +1,139 @@
+export type PartLabel =
+  | 'head'
+  | 'eyeL'
+  | 'eyeR'
+  | 'mouth'
+  | 'torso'
+  | 'armL'
+  | 'armR'
+  | 'legL'
+  | 'legR'
+  | 'accessory'
+
+export interface PetPart {
+  id: string
+  label: PartLabel
+  /** PNG data URL, cropped to this part's bounding box. */
+  dataUrl: string
+  /** Display width in rig units (the rig is normalized to about 300 units tall). */
+  width: number
+  /** Display height in rig units. */
+  height: number
+}
+
+export interface RigBone {
+  id: string
+  parent: string | null
+  /** Rest position relative to the parent bone, in rig units. */
+  x: number
+  y: number
+  restRotation?: number
+}
+
+export interface RigSlot {
+  id: string
+  bone: string
+  partId: string
+  /** Position relative to the bone origin, in rig units. */
+  x: number
+  y: number
+  rotation?: number
+  scaleX?: number
+  scaleY?: number
+  z: number
+}
+
+export interface PetRig {
+  version: 1
+  width: number
+  height: number
+  bones: RigBone[]
+  slots: RigSlot[]
+  fitScore: number
+  abstractLevel: number
+  notes: string[]
+}
+
+export interface PetPack {
+  id: string
+  name: string
+  createdAt: string
+  sourceImageDataUrl?: string
+  parts: PetPart[]
+  rig: PetRig
+}
+
+export interface PetSummary {
+  id: string
+  name: string
+  createdAt: string
+  fitScore: number
+  abstractLevel: number
+  partCount: number
+}
+
+export interface ImportFileResult {
+  ok: boolean
+  inboxPath?: string
+  fileName?: string
+  size?: number
+  error?: string
+}
+
+export interface UndoResult {
+  ok: boolean
+  restored?: string
+  error?: string
+}
+
+export interface SavePetResult {
+  ok: boolean
+  id?: string
+  error?: string
+}
+
+export interface Capabilities {
+  backgroundRemoval: 'onnx' | 'heuristic'
+  version: string
+}
+
+export interface RemoveBackgroundResult {
+  ok: boolean
+  dataUrl?: string
+  engine?: 'onnx' | 'heuristic'
+  error?: string
+}
+
+export type PetCommand =
+  | { type: 'reset' }
+  | { type: 'toggle-wander' }
+  | { type: 'react' }
+  | { type: 'toast'; text: string }
+
+export interface PetApi {
+  getWorkArea(): Promise<{ x: number; y: number; width: number; height: number }>
+  setInteractive(interactive: boolean): void
+  getActivePet(): Promise<PetPack | null>
+  listPets(): Promise<PetSummary[]>
+  savePet(pack: PetPack): Promise<SavePetResult>
+  activatePet(id: string): Promise<{ ok: boolean; error?: string }>
+  deletePet(id: string): Promise<{ ok: boolean; error?: string }>
+  openStudio(): void
+  quit(): void
+  showPetMenu(): void
+  getPathForFile(file: File): string
+  importDroppedFile(filePath: string): Promise<ImportFileResult>
+  undoLastImport(): Promise<UndoResult>
+  openPath(target: string): Promise<{ ok: boolean; error?: string }>
+  showInFolder(target: string): Promise<{ ok: boolean; error?: string }>
+  removeBackground(dataUrl: string): Promise<RemoveBackgroundResult>
+  getCapabilities(): Promise<Capabilities>
+  onPetUpdated(callback: (pack: PetPack | null) => void): () => void
+  onPetCommand(callback: (command: PetCommand) => void): () => void
+}
+
+declare global {
+  interface Window {
+    petApi: PetApi
+  }
+}

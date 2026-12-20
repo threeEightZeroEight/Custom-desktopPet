@@ -1,0 +1,20 @@
+export const IPC = {
+  workArea: 'app:work-area',
+  capabilities: 'app:capabilities',
+  petInteractive: 'pet:set-interactive',
+  petOpenStudio: 'pet:open-studio',
+  petQuit: 'pet:quit',
+  petShowMenu: 'pet:show-menu',
+  petUpdated: 'pet:updated',
+  petCommand: 'pet:command',
+  petsGetActive: 'pets:get-active',
+  petsList: 'pets:list',
+  petsSave: 'pets:save',
+  petsActivate: 'pets:activate',
+  petsDelete: 'pets:delete',
+  filesImport: 'files:import',
+  filesUndo: 'files:undo-last-import',
+  filesOpen: 'files:open',
+  filesShow: 'files:show-in-folder',
+  aiRemoveBackground: 'ai:remove-background'
+} as const
