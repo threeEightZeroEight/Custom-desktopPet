@@ -1,0 +1,885 @@
+import type { PartLabel, PetPack, PetPart, PetRig, RigBone, RigSlot } from '../../shared/types'
+import { DESIGN_HEIGHT, DESIGN_WIDTH } from '../../shared/constants'
+
+export interface Rect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface RawPart {
+  label: PartLabel
+  rect: Rect
+  mask: Uint8Array
+  area: number
+  dataUrl?: string
+}
+
+export interface Analysis {
+  parts: RawPart[]
+  bbox: Rect
+  fitScore: number
+  notes: string[]
+}
+
+export interface BuildPackOptions {
+  mattedDataUrl?: string
+  engine: 'onnx' | 'heuristic'
+  name?: string
+}
+
+const PART_BONE: Record<PartLabel, string> = {
+  head: 'head',
+  eyeL: 'head',
+  eyeR: 'head',
+  mouth: 'head',
+  torso: 'torso',
+  armL: 'armL',
+  armR: 'armR',
+  legL: 'legL',
+  legR: 'legR',
+  accessory: 'head'
+}
+
+const PART_Z: Record<PartLabel, number> = {
+  legL: 10,
+  legR: 11,
+  torso: 20,
+  armL: 30,
+  armR: 31,
+  head: 40,
+  eyeL: 50,
+  eyeR: 51,
+  mouth: 52,
+  accessory: 60
+}
+
+export function loadImageElement(dataUrl: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image()
+    image.decoding = 'async'
+    image.onload = () => resolve(image)
+    image.onerror = () => reject(new Error('图片加载失败'))
+    image.src = dataUrl
+  })
+}
+
+export function imageToDataUrl(image: HTMLImageElement, maxDim = 768): string {
+  const scale = Math.min(1, maxDim / Math.max(image.naturalWidth, image.naturalHeight))
+  const width = Math.max(1, Math.round(image.naturalWidth * scale))
+  const height = Math.max(1, Math.round(image.naturalHeight * scale))
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('无法创建画布')
+  ctx.drawImage(image, 0, 0, width, height)
+  return canvas.toDataURL('image/png')
+}
+
+export async function imageDataFromSource(dataUrl: string, maxDim = 768): Promise<ImageData> {
+  const image = await loadImageElement(dataUrl)
+  const scale = Math.min(1, maxDim / Math.max(image.naturalWidth, image.naturalHeight))
+  const width = Math.max(1, Math.round(image.naturalWidth * scale))
+  const height = Math.max(1, Math.round(image.naturalHeight * scale))
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx) throw new Error('无法创建画布')
+  ctx.drawImage(image, 0, 0, width, height)
+  return ctx.getImageData(0, 0, width, height)
+}
+
+function colorDistance(data: Uint8ClampedArray, offset: number, mean: number[]): number {
+  const dr = data[offset] - mean[0]
+  const dg = data[offset + 1] - mean[1]
+  const db = data[offset + 2] - mean[2]
+  return Math.sqrt(dr * dr + dg * dg + db * db)
+}
+
+/**
+ * Zero-dependency fallback for images with a simple, fairly uniform background.
+ * Complex photos are left untouched and handled by the local ONNX model.
+ */
+export function removeBackgroundHeuristic(imageData: ImageData): ImageData {
+  const { width, height, data } = imageData
+  const out = new ImageData(new Uint8ClampedArray(data), width, height)
+  const border: number[] = []
+
+  for (let x = 0; x < width; x++) {
+    border.push(x)
+    border.push((height - 1) * width + x)
+  }
+  for (let y = 0; y < height; y++) {
+    border.push(y * width)
+    border.push(y * width + width - 1)
+  }
+
+  let transparentBorder = 0
+  for (const index of border) {
+    if (out.data[index * 4 + 3] < 250) transparentBorder += 1
+  }
+  if (transparentBorder / border.length > 0.15) return out
+
+  let sumR = 0
+  let sumG = 0
+  let sumB = 0
+  for (const index of border) {
+    const offset = index * 4
+    sumR += data[offset]
+    sumG += data[offset + 1]
+    sumB += data[offset + 2]
+  }
+  const mean = [sumR / border.length, sumG / border.length, sumB / border.length]
+
+  let variance = 0
+  for (const index of border) {
+    const distance = colorDistance(data, index * 4, mean)
+    variance += distance * distance
+  }
+  const std = Math.sqrt(variance / border.length)
+  if (std > 42) return out
+
+  const threshold = Math.max(28, Math.min(54, std * 1.8 + 22))
+  const thresholdSq = threshold * threshold
+  const visited = new Uint8Array(width * height)
+  const queue = new Int32Array(width * height)
+  let head = 0
+  let tail = 0
+
+  const tryPush = (index: number) => {
+    if (visited[index]) return
+    if (colorDistance(data, index * 4, mean) > threshold) return
+    visited[index] = 1
+    queue[tail++] = index
+  }
+
+  for (const index of border) tryPush(index)
+  while (head < tail) {
+    const index = queue[head++]
+    const x = index % width
+    const y = (index / width) | 0
+    if (x > 0) tryPush(index - 1)
+    if (x < width - 1) tryPush(index + 1)
+    if (y > 0) tryPush(index - width)
+    if (y < height - 1) tryPush(index + width)
+  }
+
+  if (tail / (width * height) < 0.02) return out
+  for (let i = 0; i < tail; i++) out.data[queue[i] * 4 + 3] = 0
+  return out
+}
+
+function alphaMask(imageData: ImageData, threshold = 24): Uint8Array {
+  const { width, height, data } = imageData
+  const mask = new Uint8Array(width * height)
+  for (let i = 0; i < mask.length; i++) {
+    if (data[i * 4 + 3] > threshold) mask[i] = 1
+  }
+  return mask
+}
+
+function countMask(mask: Uint8Array): number {
+  let count = 0
+  for (let i = 0; i < mask.length; i++) count += mask[i]
+  return count
+}
+
+export function bboxOf(mask: Uint8Array, width: number, height: number): Rect | null {
+  let minX = width
+  let minY = height
+  let maxX = -1
+  let maxY = -1
+  for (let y = 0; y < height; y++) {
+    const row = y * width
+    for (let x = 0; x < width; x++) {
+      if (!mask[row + x]) continue
+      if (x < minX) minX = x
+      if (x > maxX) maxX = x
+      if (y < minY) minY = y
+      if (y > maxY) maxY = y
+    }
+  }
+  if (maxX < minX || maxY < minY) return null
+  return { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 }
+}
+
+function findNarrowRow(
+  mask: Uint8Array,
+  width: number,
+  bbox: Rect,
+  startFraction: number,
+  endFraction: number,
+  fallbackY: number
+): number {
+  const start = Math.floor(bbox.y + bbox.height * startFraction)
+  const end = Math.min(bbox.y + bbox.height - 1, Math.ceil(bbox.y + bbox.height * endFraction))
+  let bestY = Math.round(fallbackY)
+  let bestWidth = Number.POSITIVE_INFINITY
+  for (let y = start; y <= end; y++) {
+    let rowWidth = 0
+    const row = y * width
+    for (let x = bbox.x; x < bbox.x + bbox.width; x++) rowWidth += mask[row + x]
+    if (rowWidth > 0 && rowWidth < bestWidth) {
+      bestWidth = rowWidth
+      bestY = y
+    }
+  }
+  return bestY
+}
+
+interface Component {
+  area: number
+  rect: Rect
+  pixels: number[]
+}
+
+function connectedComponents(binary: Uint8Array, width: number, height: number): Component[] {
+  const seen = new Uint8Array(width * height)
+  const queue = new Int32Array(width * height)
+  const components: Component[] = []
+  for (let start = 0; start < binary.length; start++) {
+    if (!binary[start] || seen[start]) continue
+    let head = 0
+    let tail = 0
+    queue[tail++] = start
+    seen[start] = 1
+    const pixels: number[] = []
+    let minX = width
+    let minY = height
+    let maxX = 0
+    let maxY = 0
+    while (head < tail) {
+      const index = queue[head++]
+      pixels.push(index)
+      const x = index % width
+      const y = (index / width) | 0
+      if (x < minX) minX = x
+      if (x > maxX) maxX = x
+      if (y < minY) minY = y
+      if (y > maxY) maxY = y
+      if (x > 0) {
+        const next = index - 1
+        if (binary[next] && !seen[next]) {
+          seen[next] = 1
+          queue[tail++] = next
+        }
+      }
+      if (x < width - 1) {
+        const next = index + 1
+        if (binary[next] && !seen[next]) {
+          seen[next] = 1
+          queue[tail++] = next
+        }
+      }
+      if (y > 0) {
+        const next = index - width
+        if (binary[next] && !seen[next]) {
+          seen[next] = 1
+          queue[tail++] = next
+        }
+      }
+      if (y < height - 1) {
+        const next = index + width
+        if (binary[next] && !seen[next]) {
+          seen[next] = 1
+          queue[tail++] = next
+        }
+      }
+    }
+    components.push({
+      area: pixels.length,
+      rect: { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 },
+      pixels
+    })
+  }
+  return components
+}
+
+function makeRawPart(
+  label: PartLabel,
+  mask: Uint8Array,
+  width: number,
+  height: number
+): RawPart | null {
+  const rect = bboxOf(mask, width, height)
+  if (!rect) return null
+  const area = countMask(mask)
+  if (area < 4) return null
+  return { label, rect, mask, area }
+}
+
+function maskFromPixels(pixels: number[], size: number): Uint8Array {
+  const mask = new Uint8Array(size)
+  for (const index of pixels) mask[index] = 1
+  return mask
+}
+
+function detectFacialParts(
+  headMask: Uint8Array,
+  headRect: Rect,
+  imageData: ImageData
+): { eyeL?: RawPart; eyeR?: RawPart; mouth?: RawPart; notes: string[] } {
+  const { width, height, data } = imageData
+  const notes: string[] = []
+  const headArea = countMask(headMask)
+  if (headArea < 30) return { notes }
+
+  const dark = new Uint8Array(width * height)
+  for (let y = headRect.y; y < headRect.y + headRect.height; y++) {
+    for (let x = headRect.x; x < headRect.x + headRect.width; x++) {
+      const index = y * width + x
+      if (!headMask[index]) continue
+      const offset = index * 4
+      const luminance = 0.299 * data[offset] + 0.587 * data[offset + 1] + 0.114 * data[offset + 2]
+      if (luminance < 95) dark[index] = 1
+    }
+  }
+
+  const components = connectedComponents(dark, width, height).filter((component) => {
+    const { rect } = component
+    return (
+      component.area >= Math.max(4, headArea * 0.0006) &&
+      component.area <= headArea * 0.09 &&
+      rect.width <= headRect.width * 0.5 &&
+      rect.height <= headRect.height * 0.55
+    )
+  })
+
+  const centerX = headRect.x + headRect.width / 2
+  const eyeCandidates = components
+    .filter((component) => {
+      const cy = component.rect.y + component.rect.height / 2
+      return cy < headRect.y + headRect.height * 0.66
+    })
+    .sort((a, b) => b.area - a.area)
+
+  let eyePair: [Component, Component] | null = null
+  let bestScore = 0
+  for (let i = 0; i < eyeCandidates.length; i++) {
+    for (let j = i + 1; j < eyeCandidates.length; j++) {
+      const a = eyeCandidates[i]
+      const b = eyeCandidates[j]
+      const ax = a.rect.x + a.rect.width / 2
+      const bx = b.rect.x + b.rect.width / 2
+      const ay = a.rect.y + a.rect.height / 2
+      const by = b.rect.y + b.rect.height / 2
+      const oppositeSides = (ax < centerX && bx > centerX) || (bx < centerX && ax > centerX)
+      if (!oppositeSides) continue
+      if (Math.abs(ay - by) > headRect.height * 0.18) continue
+      const ratio = a.area / b.area
+      if (ratio < 0.3 || ratio > 3.3) continue
+      const score = a.area + b.area - Math.abs(ay - by) * 2
+      if (score > bestScore) {
+        bestScore = score
+        eyePair = [a, b]
+      }
+    }
+  }
+
+  const selected = new Set<Component>()
+  let eyeL: RawPart | undefined
+  let eyeR: RawPart | undefined
+  if (eyePair) {
+    const sorted = [...eyePair].sort(
+      (a, b) => a.rect.x + a.rect.width / 2 - (b.rect.x + b.rect.width / 2)
+    )
+    selected.add(sorted[0])
+    selected.add(sorted[1])
+    const left = makeRawPart('eyeL', maskFromPixels(sorted[0].pixels, width * height), width, height)
+    const right = makeRawPart('eyeR', maskFromPixels(sorted[1].pixels, width * height), width, height)
+    eyeL = left ?? undefined
+    eyeR = right ?? undefined
+  } else if (eyeCandidates.length === 1) {
+    const only = eyeCandidates[0]
+    selected.add(only)
+    const isLeft = only.rect.x + only.rect.width / 2 < centerX
+    const part = makeRawPart(isLeft ? 'eyeL' : 'eyeR', maskFromPixels(only.pixels, width * height), width, height)
+    if (part) {
+      if (isLeft) eyeL = part
+      else eyeR = part
+      notes.push('只找到一只眼睛，另一只可能请假了')
+    }
+  }
+
+  const mouthCandidates = components
+    .filter((component) => {
+      if (selected.has(component)) return false
+      const { rect } = component
+      const cx = rect.x + rect.width / 2
+      const cy = rect.y + rect.height / 2
+      return (
+        cy > headRect.y + headRect.height * 0.46 &&
+        rect.width >= rect.height * 1.05 &&
+        Math.abs(cx - centerX) < headRect.width * 0.3
+      )
+    })
+    .sort((a, b) => b.area - a.area)
+
+  let mouth: RawPart | undefined
+  if (mouthCandidates.length) {
+    const chosen = mouthCandidates[0]
+    selected.add(chosen)
+    mouth = makeRawPart('mouth', maskFromPixels(chosen.pixels, width * height), width, height) ?? undefined
+  }
+
+  // Remove eyes/mouth pixels from the head cutout so the features can blink and
+  // move independently without a duplicate face underneath.
+  for (const component of selected) {
+    for (const index of component.pixels) headMask[index] = 0
+  }
+
+  return { eyeL, eyeR, mouth, notes }
+}
+
+export function analyzeImageData(imageData: ImageData): Analysis {
+  const { width, height } = imageData
+  const alpha = alphaMask(imageData)
+  const bbox = bboxOf(alpha, width, height)
+  if (!bbox) throw new Error('没有检测到主体，换一张背景简单一点的图试试')
+  if (bbox.width < 24 || bbox.height < 24) throw new Error('主体太小了，至少需要 24×24 像素')
+
+  const totalArea = countMask(alpha)
+  const neckY = findNarrowRow(alpha, width, bbox, 0.18, 0.48, bbox.y + bbox.height * 0.34)
+  const hipY = findNarrowRow(alpha, width, bbox, 0.55, 0.8, bbox.y + bbox.height * 0.68)
+  const leftArmX = bbox.x + bbox.width * 0.22
+  const rightArmX = bbox.x + bbox.width * 0.78
+  const centerX = bbox.x + bbox.width / 2
+  const size = width * height
+
+  const headMask = new Uint8Array(size)
+  const torsoMask = new Uint8Array(size)
+  const armLMask = new Uint8Array(size)
+  const armRMask = new Uint8Array(size)
+  const legLMask = new Uint8Array(size)
+  const legRMask = new Uint8Array(size)
+
+  for (let y = bbox.y; y < bbox.y + bbox.height; y++) {
+    for (let x = bbox.x; x < bbox.x + bbox.width; x++) {
+      const index = y * width + x
+      if (!alpha[index]) continue
+      if (y < neckY) {
+        headMask[index] = 1
+      } else if (y < hipY) {
+        if (x < leftArmX) armLMask[index] = 1
+        else if (x >= rightArmX) armRMask[index] = 1
+        else torsoMask[index] = 1
+      } else if (x < centerX) {
+        legLMask[index] = 1
+      } else {
+        legRMask[index] = 1
+      }
+    }
+  }
+
+  const headRect = bboxOf(headMask, width, height)
+  const facial = headRect
+    ? detectFacialParts(headMask, headRect, imageData)
+    : { notes: [] as string[] }
+
+  const parts: RawPart[] = []
+  const add = (part: RawPart | null) => {
+    if (part) parts.push(part)
+  }
+  add(makeRawPart('head', headMask, width, height))
+  add(makeRawPart('torso', torsoMask, width, height))
+  add(makeRawPart('armL', armLMask, width, height))
+  add(makeRawPart('armR', armRMask, width, height))
+  add(makeRawPart('legL', legLMask, width, height))
+  add(makeRawPart('legR', legRMask, width, height))
+  add(facial.eyeL ?? null)
+  add(facial.eyeR ?? null)
+  add(facial.mouth ?? null)
+
+  if (!parts.some((part) => part.label === 'head' || part.label === 'torso')) {
+    throw new Error('拆件失败：没有找到可用的身体部件')
+  }
+
+  const labels = new Set(parts.map((part) => part.label))
+  const notes = [...facial.notes]
+  let score = 100
+
+  if (!labels.has('eyeL') || !labels.has('eyeR')) {
+    score -= 12
+    if (!facial.notes.some((note) => note.includes('一只眼睛'))) notes.push('没找到成对的眼睛')
+  }
+  if (!labels.has('mouth')) {
+    score -= 8
+    notes.push('嘴巴离家出走了')
+  }
+  if (!labels.has('armL') || !labels.has('armR')) {
+    score -= 8
+    notes.push('手臂数量不太对')
+  }
+  if (!labels.has('legL') || !labels.has('legR')) {
+    score -= 8
+    notes.push('腿脚不太完整')
+  }
+
+  const headPart = parts.find((part) => part.label === 'head')
+  const torsoPart = parts.find((part) => part.label === 'torso')
+  if (headPart) {
+    const headRatio = headPart.area / totalArea
+    if (headRatio > 0.55) {
+      score -= 15
+      notes.push('头比身体还抢镜')
+    }
+    if (headPart.rect.height < bbox.height * 0.16) {
+      score -= 10
+      notes.push('头有点迷你')
+    }
+  }
+  if (torsoPart && torsoPart.area / totalArea < 0.08) {
+    score -= 10
+    notes.push('躯干瘦得像纸片')
+  }
+  const aspect = bbox.width / bbox.height
+  if (aspect > 1.75) {
+    score -= 10
+    notes.push('身材非常横向')
+  }
+  if (aspect < 0.34) {
+    score -= 10
+    notes.push('身材非常纵向')
+  }
+
+  score = Math.max(5, Math.min(100, score))
+  if (score >= 90 && notes.length === 0) notes.push('部件齐全，适配度高得有点不真实')
+  if (score < 60) notes.push('适配度偏低，建议直接开启抽象模式')
+
+  return { parts, bbox, fitScore: score, notes }
+}
+
+export function cropPartToDataUrl(
+  imageData: ImageData,
+  part: RawPart
+): string {
+  const { width, height, data } = imageData
+  const { rect, mask } = part
+  const canvas = document.createElement('canvas')
+  canvas.width = rect.width
+  canvas.height = rect.height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('无法创建拆件画布')
+  const out = ctx.createImageData(rect.width, rect.height)
+  for (let y = 0; y < rect.height; y++) {
+    for (let x = 0; x < rect.width; x++) {
+      const sourceIndex = (rect.y + y) * width + (rect.x + x)
+      if (!mask[sourceIndex]) continue
+      const sourceOffset = sourceIndex * 4
+      const targetOffset = (y * rect.width + x) * 4
+      out.data[targetOffset] = data[sourceOffset]
+      out.data[targetOffset + 1] = data[sourceOffset + 1]
+      out.data[targetOffset + 2] = data[sourceOffset + 2]
+      out.data[targetOffset + 3] = data[sourceOffset + 3]
+    }
+  }
+  ctx.putImageData(out, 0, 0)
+  return canvas.toDataURL('image/png')
+}
+
+export function buildRigFromParts(
+  parts: PetPart[],
+  rawParts: RawPart[],
+  bbox: Rect,
+  fitScore: number,
+  notes: string[]
+): PetRig {
+  const scale = Math.min(DESIGN_HEIGHT / bbox.height, DESIGN_WIDTH / bbox.width)
+  const mapX = (x: number) => (x - (bbox.x + bbox.width / 2)) * scale
+  const mapY = (y: number) => (y - (bbox.y + bbox.height)) * scale
+
+  const rawByLabel = new Map(rawParts.map((part) => [part.label, part]))
+  const designRect = (label: PartLabel): Rect | null => {
+    const raw = rawByLabel.get(label)
+    if (!raw) return null
+    return {
+      x: mapX(raw.rect.x),
+      y: mapY(raw.rect.y),
+      width: raw.rect.width * scale,
+      height: raw.rect.height * scale
+    }
+  }
+  const centerOf = (label: PartLabel): [number, number] | null => {
+    const rect = designRect(label)
+    return rect ? [rect.x + rect.width / 2, rect.y + rect.height / 2] : null
+  }
+
+  const headRect = designRect('head')
+  const torsoRect = designRect('torso')
+  const armLRect = designRect('armL')
+  const armRRect = designRect('armR')
+  const legLRect = designRect('legL')
+  const legRRect = designRect('legR')
+
+  const hipY = torsoRect ? torsoRect.y + torsoRect.height : mapY(bbox.y + bbox.height * 0.68)
+  const neckY = headRect ? headRect.y + headRect.height : mapY(bbox.y + bbox.height * 0.34)
+  const torsoTop = torsoRect ? torsoRect.y : neckY
+  const torsoLeft = torsoRect ? torsoRect.x : -DESIGN_WIDTH * 0.22
+  const torsoRight = torsoRect ? torsoRect.x + torsoRect.width : DESIGN_WIDTH * 0.22
+  const shoulderY = torsoTop + (hipY - torsoTop) * 0.12
+  const armLX = armLRect ? armLRect.x + armLRect.width / 2 : torsoLeft
+  const armRX = armRRect ? armRRect.x + armRRect.width / 2 : torsoRight
+  const legLX = legLRect ? legLRect.x + legLRect.width / 2 : -DESIGN_WIDTH * 0.11
+  const legRX = legRRect ? legRRect.x + legRRect.width / 2 : DESIGN_WIDTH * 0.11
+
+  const world: Record<string, { x: number; y: number; parent: string | null }> = {
+    root: { x: 0, y: 0, parent: null },
+    torso: { x: 0, y: hipY, parent: 'root' },
+    head: { x: 0, y: neckY, parent: 'torso' },
+    armL: { x: armLX, y: shoulderY, parent: 'torso' },
+    armR: { x: armRX, y: shoulderY, parent: 'torso' },
+    legL: { x: legLX, y: hipY, parent: 'root' },
+    legR: { x: legRX, y: hipY, parent: 'root' }
+  }
+  const order = ['root', 'torso', 'head', 'armL', 'armR', 'legL', 'legR']
+  const bones: RigBone[] = order.map((id) => {
+    const node = world[id]
+    const parent = node.parent ? world[node.parent] : { x: 0, y: 0 }
+    return { id, parent: node.parent, x: node.x - parent.x, y: node.y - parent.y }
+  })
+
+  const slots: RigSlot[] = []
+  for (const part of parts) {
+    const center = centerOf(part.label)
+    if (!center) continue
+    const boneName = PART_BONE[part.label]
+    const boneWorld = world[boneName]
+    slots.push({
+      id: `slot-${part.label}`,
+      bone: boneName,
+      partId: part.id,
+      x: center[0] - boneWorld.x,
+      y: center[1] - boneWorld.y,
+      rotation: 0,
+      scaleX: 1,
+      scaleY: 1,
+      z: PART_Z[part.label]
+    })
+  }
+
+  return {
+    version: 1,
+    width: DESIGN_WIDTH,
+    height: DESIGN_HEIGHT,
+    bones,
+    slots,
+    fitScore,
+    abstractLevel: fitScore < 60 ? 55 : 12,
+    notes
+  }
+}
+
+export async function buildPetPackFromImage(
+  dataUrl: string,
+  options: BuildPackOptions
+): Promise<PetPack> {
+  const sourceImage = await loadImageElement(dataUrl)
+  const processedData = options.mattedDataUrl
+    ? await imageDataFromSource(options.mattedDataUrl)
+    : removeBackgroundHeuristic(await imageDataFromSource(dataUrl))
+
+  const analysis = analyzeImageData(processedData)
+  const rawParts = analysis.parts.map((part) => ({
+    ...part,
+    dataUrl: cropPartToDataUrl(processedData, part)
+  }))
+
+  const scale = Math.min(
+    DESIGN_HEIGHT / analysis.bbox.height,
+    DESIGN_WIDTH / analysis.bbox.width
+  )
+  const parts: PetPart[] = rawParts
+    .filter((part): part is RawPart & { dataUrl: string } => Boolean(part.dataUrl))
+    .map((part) => ({
+      id: `part-${part.label}`,
+      label: part.label,
+      dataUrl: part.dataUrl,
+      width: part.rect.width * scale,
+      height: part.rect.height * scale
+    }))
+
+  const notes = [
+    options.engine === 'onnx' ? '本地去背：U2Netp ONNX' : '本地去背：启发式',
+    ...analysis.notes
+  ]
+  const rig = buildRigFromParts(parts, rawParts, analysis.bbox, analysis.fitScore, notes)
+
+  const sourceDataUrl = imageToDataUrl(sourceImage, 1024)
+  const id = `pet-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+  const name = (options.name ?? '未命名宠物').replace(/\.[^.]+$/, '').slice(0, 24) || '未命名宠物'
+
+  return {
+    id,
+    name,
+    createdAt: new Date().toISOString(),
+    sourceImageDataUrl: sourceDataUrl,
+    parts,
+    rig
+  }
+}
+
+export function randomizePack(pack: PetPack): PetPack {
+  const rig = JSON.parse(JSON.stringify(pack.rig)) as PetRig
+  const boneNames = ['head', 'torso', 'armL', 'armR', 'legL', 'legR']
+  for (const slot of rig.slots) {
+    if (Math.random() < 0.78) {
+      slot.bone = boneNames[Math.floor(Math.random() * boneNames.length)]
+      slot.x += (Math.random() - 0.5) * 70
+      slot.y += (Math.random() - 0.5) * 70
+      slot.rotation = (slot.rotation ?? 0) + (Math.random() - 0.5) * 1.3
+      slot.scaleX = (slot.scaleX ?? 1) * (0.7 + Math.random() * 0.8)
+      slot.scaleY = (slot.scaleY ?? 1) * (0.7 + Math.random() * 0.8)
+      slot.z = 10 + Math.floor(Math.random() * 50)
+    }
+  }
+  rig.abstractLevel = 80
+  rig.fitScore = Math.max(5, rig.fitScore - 35)
+  rig.notes = [...rig.notes.slice(0, 2), '已随机重组：兽医看了都沉默']
+  return { ...pack, rig }
+}
+
+function drawPartDataUrl(
+  width: number,
+  height: number,
+  draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => void
+): string {
+  const scale = 2
+  const canvas = document.createElement('canvas')
+  canvas.width = width * scale
+  canvas.height = height * scale
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('无法创建默认宠物画布')
+  ctx.scale(scale, scale)
+  draw(ctx, width, height)
+  return canvas.toDataURL('image/png')
+}
+
+function roundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number
+): void {
+  ctx.beginPath()
+  ctx.roundRect(x, y, width, height, radius)
+  ctx.fill()
+}
+
+export function createDefaultPack(): PetPack {
+  const torsoData = drawPartDataUrl(150, 190, (ctx, w, h) => {
+    ctx.fillStyle = '#f28b6b'
+    ctx.beginPath()
+    ctx.ellipse(w / 2, h / 2, w / 2 - 2, h / 2 - 2, 0, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#ffd9c7'
+    ctx.beginPath()
+    ctx.ellipse(w / 2, h * 0.6, w * 0.28, h * 0.25, 0, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = '#c9563f'
+    ctx.lineWidth = 3
+    ctx.lineCap = 'round'
+    ctx.setLineDash([3, 8])
+    ctx.beginPath()
+    ctx.moveTo(w / 2, h * 0.78)
+    ctx.lineTo(w / 2, h * 0.92)
+    ctx.stroke()
+    ctx.setLineDash([])
+  })
+
+  const eyeData = drawPartDataUrl(28, 32, (ctx, w, h) => {
+    ctx.fillStyle = '#fffdf8'
+    ctx.beginPath()
+    ctx.ellipse(w / 2, h / 2, w / 2 - 1, h / 2 - 1, 0, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#27211e'
+    ctx.beginPath()
+    ctx.ellipse(w / 2 + 1, h / 2 + 2, 7.5, 9.5, 0, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#fffdf8'
+    ctx.beginPath()
+    ctx.arc(w / 2 - 2, h / 2 - 3, 2.4, 0, Math.PI * 2)
+    ctx.fill()
+  })
+
+  const mouthData = drawPartDataUrl(46, 22, (ctx, w, h) => {
+    ctx.strokeStyle = '#27211e'
+    ctx.lineWidth = 5
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(8, 6)
+    ctx.quadraticCurveTo(w / 2, h - 2, w - 8, 6)
+    ctx.stroke()
+  })
+
+  const armData = drawPartDataUrl(28, 92, (ctx, w, h) => {
+    ctx.fillStyle = '#e8755a'
+    roundedRect(ctx, 2, 2, w - 4, h - 4, 14)
+    ctx.fillStyle = '#ffd9c7'
+    ctx.beginPath()
+    ctx.arc(w / 2, h - 12, 9, 0, Math.PI * 2)
+    ctx.fill()
+  })
+
+  const legData = drawPartDataUrl(36, 74, (ctx, w, h) => {
+    ctx.fillStyle = '#2f8f83'
+    roundedRect(ctx, 2, 2, w - 4, h - 4, 16)
+    ctx.fillStyle = '#256f66'
+    ctx.beginPath()
+    ctx.ellipse(w / 2, h - 10, w / 2 - 3, 8, 0, 0, Math.PI * 2)
+    ctx.fill()
+  })
+
+  const parts: PetPart[] = [
+    { id: 'part-torso', label: 'torso', dataUrl: torsoData, width: 150, height: 190 },
+    { id: 'part-armL', label: 'armL', dataUrl: armData, width: 26, height: 90 },
+    { id: 'part-armR', label: 'armR', dataUrl: armData, width: 26, height: 90 },
+    { id: 'part-legL', label: 'legL', dataUrl: legData, width: 34, height: 72 },
+    { id: 'part-legR', label: 'legR', dataUrl: legData, width: 34, height: 72 },
+    { id: 'part-eyeL', label: 'eyeL', dataUrl: eyeData, width: 26, height: 30 },
+    { id: 'part-eyeR', label: 'eyeR', dataUrl: eyeData, width: 26, height: 30 },
+    { id: 'part-mouth', label: 'mouth', dataUrl: mouthData, width: 44, height: 20 }
+  ]
+
+  const bones: RigBone[] = [
+    { id: 'root', parent: null, x: 0, y: 0 },
+    { id: 'torso', parent: 'root', x: 0, y: -80 },
+    { id: 'head', parent: 'torso', x: 0, y: -110 },
+    { id: 'armL', parent: 'torso', x: -70, y: -100 },
+    { id: 'armR', parent: 'torso', x: 70, y: -100 },
+    { id: 'legL', parent: 'root', x: -32, y: -72 },
+    { id: 'legR', parent: 'root', x: 32, y: -72 }
+  ]
+
+  const slots: RigSlot[] = [
+    { id: 'slot-torso', bone: 'torso', partId: 'part-torso', x: 0, y: -50, z: 20 },
+    { id: 'slot-armL', bone: 'armL', partId: 'part-armL', x: -18, y: 35, z: 30 },
+    { id: 'slot-armR', bone: 'armR', partId: 'part-armR', x: 18, y: 35, z: 31 },
+    { id: 'slot-legL', bone: 'legL', partId: 'part-legL', x: -2, y: 36, z: 10 },
+    { id: 'slot-legR', bone: 'legR', partId: 'part-legR', x: 2, y: 36, z: 11 },
+    { id: 'slot-eyeL', bone: 'head', partId: 'part-eyeL', x: -28, y: 22, z: 50 },
+    { id: 'slot-eyeR', bone: 'head', partId: 'part-eyeR', x: 28, y: 22, z: 51 },
+    { id: 'slot-mouth', bone: 'head', partId: 'part-mouth', x: 0, y: 62, z: 52 }
+  ]
+
+  return {
+    id: 'builtin-default',
+    name: '缝合怪 0 号',
+    createdAt: new Date().toISOString(),
+    parts,
+    rig: {
+      version: 1,
+      width: DESIGN_WIDTH,
+      height: DESIGN_HEIGHT,
+      bones,
+      slots,
+      fitScore: 100,
+      abstractLevel: 0,
+      notes: ['内置示例宠物，上传一张图可以替换它']
+    }
+  }
+}
