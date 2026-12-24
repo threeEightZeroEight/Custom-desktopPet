@@ -1,0 +1,389 @@
+import type { PetPack } from '../../shared/types'
+import { buildPose, type PetState } from '../shared/animation'
+import { createDefaultPack } from '../shared/imagePipeline'
+import { drawRig, loadPartImages } from '../shared/rigRuntime'
+
+const canvas = document.getElementById('pet-canvas') as HTMLCanvasElement
+const ctx = canvas.getContext('2d')
+const bubble = document.getElementById('bubble') as HTMLDivElement
+const dropHint = document.getElementById('drop-hint') as HTMLDivElement
+
+if (!ctx) throw new Error('无法创建宠物画布')
+
+let viewWidth = window.innerWidth
+let viewHeight = window.innerHeight
+let dpr = Math.min(window.devicePixelRatio || 1, 2)
+let actor: PetActor | null = null
+let loadToken = 0
+let dragging = false
+let interactive = false
+let bubbleTimer: number | undefined
+
+class PetActor {
+  pack: PetPack
+  images: Map<string, HTMLImageElement>
+  x: number
+  y: number
+  vx = 0
+  vy = 0
+  facing = 1
+  state: PetState = 'idle'
+  stateTime = 0
+  clock = 0
+  scale: number
+  floorY: number
+  boundsWidth: number
+  boundsHeight: number
+  autoWander = true
+  nextDecision = 1.2
+  targetX: number
+  reactDuration = 2.2
+  dragOffset = { x: 0, y: 0 }
+
+  constructor(pack: PetPack, images: Map<string, HTMLImageElement>, width: number, height: number) {
+    this.pack = pack
+    this.images = images
+    this.boundsWidth = width
+    this.boundsHeight = height
+    this.scale = Math.min(0.95, Math.max(0.7, height / 1050))
+    this.floorY = height - 28
+    this.x = width * 0.68
+    this.y = this.floorY
+    this.targetX = this.x
+  }
+
+  get petHeight(): number {
+    return 300 * this.scale
+  }
+
+  get hitRect(): { left: number; right: number; top: number; bottom: number } {
+    const half = 118 * this.scale
+    return {
+      left: this.x - half,
+      right: this.x + half,
+      top: this.y - this.petHeight - 16,
+      bottom: this.y + 12
+    }
+  }
+
+  setBounds(width: number, height: number): void {
+    this.boundsWidth = width
+    this.boundsHeight = height
+    this.scale = Math.min(0.95, Math.max(0.7, height / 1050))
+    this.floorY = height - 28
+    this.x = Math.max(60 * this.scale, Math.min(width - 60 * this.scale, this.x))
+    this.y = Math.min(this.y, this.floorY)
+  }
+
+  reset(): void {
+    this.x = this.boundsWidth * 0.68
+    this.y = this.floorY
+    this.vx = 0
+    this.vy = 0
+    this.facing = 1
+    this.state = 'idle'
+    this.stateTime = 0
+    this.autoWander = true
+    this.nextDecision = 1.2
+  }
+
+  startDrag(pointerX: number, pointerY: number): void {
+    this.state = 'drag'
+    this.stateTime = 0
+    this.vx = 0
+    this.vy = 0
+    this.dragOffset.x = this.x - pointerX
+    this.dragOffset.y = this.y - pointerY
+  }
+
+  dragTo(pointerX: number, pointerY: number): void {
+    const margin = 46 * this.scale
+    this.x = Math.max(margin, Math.min(this.boundsWidth - margin, pointerX + this.dragOffset.x))
+    this.y = Math.max(90 * this.scale, Math.min(this.floorY, pointerY + this.dragOffset.y))
+  }
+
+  endDrag(): void {
+    this.state = 'fall'
+    this.stateTime = 0
+    this.vy = 0
+    this.vx = 0
+  }
+
+  react(): void {
+    this.state = 'react'
+    this.stateTime = 0
+    this.reactDuration = 2.2
+  }
+
+  private decide(): void {
+    const roll = Math.random()
+    if (roll < 0.62) {
+      const reach = Math.min(520, this.boundsWidth * 0.42)
+      let target = this.x + (Math.random() * 2 - 1) * reach
+      const margin = 70 * this.scale
+      target = Math.max(margin, Math.min(this.boundsWidth - margin, target))
+      if (Math.abs(target - this.x) < 40) {
+        target = this.x > this.boundsWidth / 2 ? margin : this.boundsWidth - margin
+      }
+      this.targetX = target
+      this.facing = target >= this.x ? 1 : -1
+      this.state = 'walk'
+      this.stateTime = 0
+    } else if (roll < 0.78) {
+      this.state = 'sleep'
+      this.stateTime = 0
+    } else {
+      this.state = 'idle'
+      this.stateTime = 0
+      this.nextDecision = 1.0 + Math.random() * 2.0
+    }
+  }
+
+  update(dt: number): void {
+    this.clock += dt
+    this.stateTime += dt
+    if (this.state === 'drag') return
+
+    if (this.state === 'fall') {
+      this.vy += 1500 * dt
+      this.x += this.vx * dt
+      this.y += this.vy * dt
+      const margin = 40 * this.scale
+      if (this.x < margin) {
+        this.x = margin
+        this.vx = Math.abs(this.vx) * 0.35
+      }
+      if (this.x > this.boundsWidth - margin) {
+        this.x = this.boundsWidth - margin
+        this.vx = -Math.abs(this.vx) * 0.35
+      }
+      if (this.y >= this.floorY) {
+        this.y = this.floorY
+        if (Math.abs(this.vy) > 240) {
+          this.vy = -this.vy * 0.32
+          this.vx *= 0.6
+        } else {
+          this.vy = 0
+          this.vx = 0
+          this.state = 'idle'
+          this.stateTime = 0
+          this.nextDecision = 1.2 + Math.random() * 2.2
+        }
+      }
+      return
+    }
+
+    if (this.state === 'react') {
+      if (this.stateTime > this.reactDuration) {
+        this.state = 'idle'
+        this.stateTime = 0
+        this.nextDecision = 1.2
+      }
+      return
+    }
+
+    if (this.state === 'sleep') {
+      if (this.stateTime > 6 + Math.random() * 4) {
+        this.state = 'idle'
+        this.stateTime = 0
+        this.nextDecision = 1.0
+      }
+      return
+    }
+
+    if (this.state === 'walk') {
+      if (!this.autoWander) {
+        this.state = 'idle'
+        this.stateTime = 0
+        return
+      }
+      const delta = this.targetX - this.x
+      if (Math.abs(delta) <= 6) {
+        this.x = this.targetX
+        this.state = 'idle'
+        this.stateTime = 0
+        this.nextDecision = 0.8 + Math.random() * 2.0
+        return
+      }
+      const direction = Math.sign(delta)
+      this.facing = direction
+      this.x += direction * 86 * dt
+      return
+    }
+
+    if (this.state === 'idle' && this.autoWander && this.stateTime > this.nextDecision) {
+      this.decide()
+    }
+  }
+
+  draw(context: CanvasRenderingContext2D): void {
+    const pose = buildPose(
+      this.pack.rig,
+      this.state,
+      this.state === 'react' ? this.stateTime : this.clock,
+      this.pack.rig.abstractLevel
+    )
+    context.save()
+    context.translate(this.x, this.y)
+    context.scale(this.scale * this.facing, this.scale)
+    drawRig(context, this.pack, this.images, pose)
+    context.restore()
+  }
+}
+
+function setInteractive(value: boolean): void {
+  if (interactive === value) return
+  interactive = value
+  window.petApi.setInteractive(value)
+}
+
+function isOverPet(x: number, y: number): boolean {
+  if (!actor) return false
+  const rect = actor.hitRect
+  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
+}
+
+function showBubble(text: string, duration = 4200): void {
+  bubble.textContent = text
+  bubble.classList.remove('hidden')
+  if (bubbleTimer) window.clearTimeout(bubbleTimer)
+  bubbleTimer = window.setTimeout(() => bubble.classList.add('hidden'), duration)
+}
+
+function positionBubble(): void {
+  if (!actor || bubble.classList.contains('hidden')) return
+  bubble.style.left = `${Math.max(120, Math.min(viewWidth - 120, actor.x))}px`
+  bubble.style.top = `${Math.max(72, actor.y - actor.petHeight - 12)}px`
+}
+
+function resize(): void {
+  viewWidth = window.innerWidth
+  viewHeight = window.innerHeight
+  dpr = Math.min(window.devicePixelRatio || 1, 2)
+  canvas.width = Math.round(viewWidth * dpr)
+  canvas.height = Math.round(viewHeight * dpr)
+  canvas.style.width = `${viewWidth}px`
+  canvas.style.height = `${viewHeight}px`
+  actor?.setBounds(viewWidth, viewHeight)
+}
+
+async function loadPack(pack: PetPack): Promise<void> {
+  const token = ++loadToken
+  const images = await loadPartImages(pack)
+  if (token !== loadToken) return
+  actor = new PetActor(pack, images, viewWidth, viewHeight)
+  dragging = false
+  setInteractive(false)
+}
+
+window.addEventListener('resize', resize)
+resize()
+
+window.addEventListener('pointermove', (event) => {
+  if (dragging && actor) {
+    actor.dragTo(event.clientX, event.clientY)
+    return
+  }
+  setInteractive(isOverPet(event.clientX, event.clientY))
+})
+
+window.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0 || !actor) return
+  if (!isOverPet(event.clientX, event.clientY)) return
+  dragging = true
+  actor.startDrag(event.clientX, event.clientY)
+  setInteractive(true)
+  event.preventDefault()
+})
+
+function finishDrag(event: PointerEvent): void {
+  if (!dragging || !actor) return
+  dragging = false
+  actor.endDrag()
+  setInteractive(isOverPet(event.clientX, event.clientY))
+}
+
+window.addEventListener('pointerup', finishDrag)
+window.addEventListener('pointercancel', finishDrag)
+
+window.addEventListener('dblclick', (event) => {
+  if (isOverPet(event.clientX, event.clientY)) window.petApi.openStudio()
+})
+
+window.addEventListener('contextmenu', (event) => {
+  event.preventDefault()
+  if (isOverPet(event.clientX, event.clientY)) window.petApi.showPetMenu()
+})
+
+window.addEventListener('dragover', (event) => {
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+  dropHint.classList.remove('hidden')
+})
+
+window.addEventListener('dragleave', () => {
+  dropHint.classList.add('hidden')
+})
+
+window.addEventListener('drop', async (event) => {
+  event.preventDefault()
+  dropHint.classList.add('hidden')
+  const file = event.dataTransfer?.files?.[0]
+  if (!file || !actor) return
+  const filePath = window.petApi.getPathForFile(file)
+  if (!filePath) {
+    showBubble('这个文件我叼不住，换个本地文件试试')
+    return
+  }
+  const result = await window.petApi.importDroppedFile(filePath)
+  if (result.ok) {
+    showBubble(`叼走了「${result.fileName ?? '文件'}」→ 宠物窝（右键可撤销）`)
+    actor.react()
+  } else {
+    showBubble(`咬不动：${result.error ?? '未知原因'}`)
+  }
+})
+
+window.petApi.onPetUpdated((pack) => {
+  if (pack) void loadPack(pack)
+})
+
+window.petApi.onPetCommand((command) => {
+  if (!actor) return
+  if (command.type === 'reset') {
+    actor.reset()
+    showBubble('回家了。')
+  } else if (command.type === 'toggle-wander') {
+    actor.autoWander = !actor.autoWander
+    if (!actor.autoWander && actor.state === 'walk') {
+      actor.state = 'idle'
+      actor.stateTime = 0
+    }
+    showBubble(actor.autoWander ? '继续游荡。' : '原地待命。')
+  } else if (command.type === 'react') {
+    actor.react()
+  } else if (command.type === 'toast') {
+    showBubble(command.text)
+  }
+})
+
+void (async () => {
+  const active = await window.petApi.getActivePet()
+  if (active) await loadPack(active)
+  else await loadPack(createDefaultPack())
+})()
+
+let lastTime = performance.now()
+function frame(now: number): void {
+  const dt = Math.min(0.05, (now - lastTime) / 1000)
+  lastTime = now
+  ctx!.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx!.clearRect(0, 0, viewWidth, viewHeight)
+  if (actor) {
+    actor.update(dt)
+    actor.draw(ctx!)
+    positionBubble()
+  }
+  requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)
