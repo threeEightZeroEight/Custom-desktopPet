@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'"
+    />
+    <title>PetStitch Studio</title>
+    <link rel="stylesheet" href="./studio.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <span></span><span></span>
+          </div>
+          <div>
+            <div class="brand-name">PetStitch</div>
+            <div class="brand-sub">拼好宠 <span class="brand-tag">TEAR IT APART / STITCH IT UP</span></div>
+          </div>
+        </div>
+        <div class="top-actions">
+          <span id="engine-badge" class="badge">本地模式</span>
+          <button id="change-image-btn" class="btn ghost hidden" type="button">换一张图</button>
+        </div>
+      </header>
+
+      <div class="layout">
+        <aside class="sidebar">
+          <div class="sidebar-head">
+            <h2>我的宠物</h2>
+            <span id="pet-count" class="count">0</span>
+          </div>
+          <div id="pet-list" class="pet-list"></div>
+          <div class="sidebar-note">
+            所有处理都在本机完成，图片不会上传。投喂文件只会复制到宠物窝，不会动原文件，可随时撤销。
+          </div>
+        </aside>
+
+        <main class="main">
+          <section id="upload-card" class="upload-card">
+            <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+            <div id="upload-empty" class="upload-empty">
+              <div class="upload-kicker">LOCAL-FIRST · NO CLOUD</div>
+              <h1>丢一张图进来，<br />剩下的交给缝合。</h1>
+              <svg class="scribble" viewBox="0 0 360 24" aria-hidden="true">
+                <path d="M4 14 C70 4 130 20 190 10 S310 6 356 12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
+                <path d="M20 20 C90 12 160 24 230 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".7" />
+              </svg>
+              <p>
+                PNG / JPG / WebP，单张不超过 10MB。自动去背、拆件、绑骨，然后看着它抽象地动起来。
+              </p>
+              <button id="choose-btn" class="btn primary large" type="button">选择图片</button>
+              <div class="upload-tips">
+                <span>本地 ONNX 去背</span>
+                <span>自动拆件</span>
+                <span>失败即风格</span>
+              </div>
+            </div>
+            <div id="working" class="working hidden">
+              <div class="spinner" aria-hidden="true"></div>
+              <div>
+                <div id="working-title" class="working-title">正在拆件...</div>
+                <div class="working-sub">全程本地计算，图片不会离开这台电脑</div>
+              </div>
+            </div>
+          </section>
+
+          <section id="studio-grid" class="studio-grid hidden">
+            <div class="panel source-panel">
+              <div class="panel-head">
+                <h3>原图</h3>
+                <span class="panel-sub">01 / source</span>
+              </div>
+              <div class="checker source-preview">
+                <img id="source-preview" alt="上传的原图" />
+              </div>
+            </div>
+
+            <div class="panel parts-panel">
+              <div class="panel-head">
+                <h3>拆件结果</h3>
+                <span id="part-count" class="panel-sub">0 块</span>
+              </div>
+              <div id="parts-grid" class="parts-grid"></div>
+            </div>
+
+            <div class="panel preview-panel">
+              <div class="panel-head">
+                <h3>试衣镜</h3>
+                <span class="panel-sub">03 / live rig</span>
+              </div>
+              <div class="checker preview-stage">
+                <canvas id="preview-canvas" width="640" height="660"></canvas>
+              </div>
+              <div class="preview-meta">
+                <span id="preview-state" class="state-pill">idle</span>
+                <span id="preview-note">拖动滑块，看它逐渐失控</span>
+              </div>
+            </div>
+
+            <div class="panel report-panel">
+              <div class="panel-head">
+                <h3>体检报告</h3>
+                <span id="fit-badge" class="fit-badge">--</span>
+              </div>
+              <div class="fit-row">
+                <div class="fit-label">适配度</div>
+                <div class="fit-value"><span id="fit-score">0</span><small>%</small></div>
+              </div>
+              <div class="fit-bar"><div id="fit-bar-fill" class="fit-bar-fill"></div></div>
+              <ul id="notes-list" class="notes-list"></ul>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="abstract-slider">抽象度</label>
+                  <span id="abstract-value">0%</span>
+                </div>
+                <input id="abstract-slider" type="range" min="0" max="100" value="0" />
+                <div class="field-hint">0 = 尽力正常，100 = 彻底放生</div>
+              </div>
+
+              <div class="field">
+                <label for="pet-name">宠物名字</label>
+                <input id="pet-name" type="text" maxlength="24" placeholder="给它起个名字" />
+              </div>
+
+              <div class="report-actions">
+                <button id="random-btn" class="btn ghost" type="button">随机重组</button>
+                <button id="save-btn" class="btn primary" type="button">保存并召唤</button>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+
+      <div id="toast" class="toast hidden" role="status"></div>
+    </div>
+    <script type="module" src="./studio/main.ts"></script>
+  </body>
+</html>
