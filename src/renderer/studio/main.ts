@@ -159,7 +159,7 @@ function renderPetList(): void {
     name.textContent = summary.name
     const sub = document.createElement('div')
     sub.className = 'pet-sub'
-    sub.textContent = `适配度 ${Math.round(summary.fitScore)}% · ${summary.partCount} 块`
+    sub.textContent = `适配 ${Math.round(summary.fitScore)}% · ${summary.partCount} 块`
     meta.append(name, sub)
 
     const remove = document.createElement('button')
