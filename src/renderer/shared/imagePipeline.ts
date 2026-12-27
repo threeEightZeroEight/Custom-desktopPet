@@ -1,5 +1,6 @@
 import type { PartLabel, PetPack, PetPart, PetRig, RigBone, RigSlot } from '../../shared/types'
 import { DESIGN_HEIGHT, DESIGN_WIDTH } from '../../shared/constants'
+import type { Point } from './sliceGeometry'
 
 export interface Rect {
   x: number
@@ -117,24 +118,56 @@ export function imageDataToDataUrl(imageData: ImageData): string {
   return canvas.toDataURL('image/png')
 }
 
-/** Crops raw RGBA pixels (alpha included) from image data into a PNG data URL. */
-export function cropImageDataToDataUrl(imageData: ImageData, rect: Rect): string {
+/**
+ * Crops raw RGBA pixels (alpha included) from image data into a PNG data URL.
+ * When a polygon (in source pixel coordinates) is given, pixels outside the
+ * outline are dropped so freeform slices keep only the traced region.
+ */
+export function cropImageDataToDataUrl(
+  imageData: ImageData,
+  rect: Rect,
+  polygon?: Point[]
+): string {
   const x = Math.max(0, Math.min(imageData.width - 1, Math.round(rect.x)))
   const y = Math.max(0, Math.min(imageData.height - 1, Math.round(rect.y)))
   const width = Math.max(1, Math.min(imageData.width - x, Math.round(rect.width)))
   const height = Math.max(1, Math.min(imageData.height - y, Math.round(rect.height)))
+  if (!polygon || polygon.length < 3) {
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('无法创建切图画布')
+    const out = ctx.createImageData(width, height)
+    for (let row = 0; row < height; row++) {
+      const sourceStart = ((y + row) * imageData.width + x) * 4
+      const targetStart = row * width * 4
+      out.data.set(imageData.data.subarray(sourceStart, sourceStart + width * 4), targetStart)
+    }
+    ctx.putImageData(out, 0, 0)
+    return canvas.toDataURL('image/png')
+  }
+  const source = document.createElement('canvas')
+  source.width = imageData.width
+  source.height = imageData.height
+  const sourceCtx = source.getContext('2d')
+  if (!sourceCtx) throw new Error('无法创建切图画布')
+  sourceCtx.putImageData(imageData, 0, 0)
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('无法创建切图画布')
-  const out = ctx.createImageData(width, height)
-  for (let row = 0; row < height; row++) {
-    const sourceStart = ((y + row) * imageData.width + x) * 4
-    const targetStart = row * width * 4
-    out.data.set(imageData.data.subarray(sourceStart, sourceStart + width * 4), targetStart)
-  }
-  ctx.putImageData(out, 0, 0)
+  ctx.beginPath()
+  polygon.forEach((point, index) => {
+    const px = point.x - x
+    const py = point.y - y
+    if (index === 0) ctx.moveTo(px, py)
+    else ctx.lineTo(px, py)
+  })
+  ctx.closePath()
+  ctx.clip()
+  ctx.drawImage(source, x, y, width, height, 0, 0, width, height)
   return canvas.toDataURL('image/png')
 }
 
@@ -289,7 +322,23 @@ export function bboxOf(mask: Uint8Array, width: number, height: number): Rect | 
   return { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 }
 }
 
-function findNarrowRow(
+function rowWidths(mask: Uint8Array, width: number, bbox: Rect): Int32Array {
+  const widths = new Int32Array(bbox.height)
+  for (let i = 0; i < bbox.height; i++) {
+    const row = (bbox.y + i) * width
+    let count = 0
+    for (let x = bbox.x; x < bbox.x + bbox.width; x++) count += mask[row + x]
+    widths[i] = count
+  }
+  return widths
+}
+
+/**
+ * Finds a real narrowing of the silhouette (a valley where the row is no wider
+ * than both sides) inside the given vertical range. Falls back to the supplied
+ * fraction when the silhouette has no valley there.
+ */
+function findValleyRow(
   mask: Uint8Array,
   width: number,
   bbox: Rect,
@@ -297,20 +346,63 @@ function findNarrowRow(
   endFraction: number,
   fallbackY: number
 ): number {
-  const start = Math.floor(bbox.y + bbox.height * startFraction)
-  const end = Math.min(bbox.y + bbox.height - 1, Math.ceil(bbox.y + bbox.height * endFraction))
-  let bestY = Math.round(fallbackY)
+  const widths = rowWidths(mask, width, bbox)
+  const rows = bbox.height
+  const window = Math.max(2, Math.round(rows * 0.06))
+  const start = Math.max(0, Math.floor(rows * startFraction))
+  const end = Math.min(rows - 1, Math.ceil(rows * endFraction))
+  let bestIndex = -1
   let bestWidth = Number.POSITIVE_INFINITY
-  for (let y = start; y <= end; y++) {
-    let rowWidth = 0
-    const row = y * width
-    for (let x = bbox.x; x < bbox.x + bbox.width; x++) rowWidth += mask[row + x]
-    if (rowWidth > 0 && rowWidth < bestWidth) {
-      bestWidth = rowWidth
-      bestY = y
+  for (let i = start; i <= end; i++) {
+    const current = widths[i]
+    if (current <= 0) continue
+    let leftSum = 0
+    let leftCount = 0
+    for (let j = Math.max(0, i - window); j < i; j++) {
+      if (widths[j] > 0) {
+        leftSum += widths[j]
+        leftCount += 1
+      }
+    }
+    let rightSum = 0
+    let rightCount = 0
+    for (let j = i + 1; j <= Math.min(rows - 1, i + window); j++) {
+      if (widths[j] > 0) {
+        rightSum += widths[j]
+        rightCount += 1
+      }
+    }
+    if (leftCount === 0 || rightCount === 0) continue
+    if (current > leftSum / leftCount || current > rightSum / rightCount) continue
+    if (current < bestWidth) {
+      bestWidth = current
+      bestIndex = i
     }
   }
-  return bestY
+  return bestIndex < 0 ? Math.round(fallbackY) : bbox.y + bestIndex
+}
+
+/** First row in the torso band where the silhouette reaches its full width (shoulders). */
+function findShoulderRow(
+  mask: Uint8Array,
+  width: number,
+  bbox: Rect,
+  neckY: number,
+  hipY: number
+): number {
+  const widths = rowWidths(mask, width, bbox)
+  let maxWidth = 0
+  for (let y = neckY; y < hipY; y++) {
+    const row = y - bbox.y
+    if (row >= 0 && row < widths.length) maxWidth = Math.max(maxWidth, widths[row])
+  }
+  if (maxWidth <= 0) return neckY
+  const threshold = maxWidth * 0.82
+  for (let y = neckY; y < hipY; y++) {
+    const row = y - bbox.y
+    if (row >= 0 && row < widths.length && widths[row] >= threshold) return y
+  }
+  return neckY
 }
 
 interface Component {
@@ -343,32 +435,18 @@ function connectedComponents(binary: Uint8Array, width: number, height: number):
       if (x > maxX) maxX = x
       if (y < minY) minY = y
       if (y > maxY) maxY = y
-      if (x > 0) {
-        const next = index - 1
-        if (binary[next] && !seen[next]) {
-          seen[next] = 1
-          queue[tail++] = next
-        }
-      }
-      if (x < width - 1) {
-        const next = index + 1
-        if (binary[next] && !seen[next]) {
-          seen[next] = 1
-          queue[tail++] = next
-        }
-      }
-      if (y > 0) {
-        const next = index - width
-        if (binary[next] && !seen[next]) {
-          seen[next] = 1
-          queue[tail++] = next
-        }
-      }
-      if (y < height - 1) {
-        const next = index + width
-        if (binary[next] && !seen[next]) {
-          seen[next] = 1
-          queue[tail++] = next
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = y + dy
+        if (ny < 0 || ny >= height) continue
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue
+          const nx = x + dx
+          if (nx < 0 || nx >= width) continue
+          const next = ny * width + nx
+          if (binary[next] && !seen[next]) {
+            seen[next] = 1
+            queue[tail++] = next
+          }
         }
       }
     }
@@ -394,10 +472,72 @@ function makeRawPart(
   return { label, rect, mask, area }
 }
 
-function maskFromPixels(pixels: number[], size: number): Uint8Array {
-  const mask = new Uint8Array(size)
-  for (const index of pixels) mask[index] = 1
+function medianOf(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b)
+  return sorted[Math.floor(sorted.length / 2)]
+}
+
+function sampleIndices(indices: number[], maxCount: number): number[] {
+  if (indices.length <= maxCount) return indices
+  const step = indices.length / maxCount
+  const out: number[] = []
+  for (let i = 0; i < maxCount; i++) out.push(indices[Math.floor(i * step)])
+  return out
+}
+
+/** Fills enclosed holes of a component mask (e.g. an outlined eye with a light interior). */
+function fillMaskHoles(mask: Uint8Array, rect: Rect, width: number): void {
+  const local = new Uint8Array(rect.width * rect.height)
+  const queue: number[] = []
+  const tryPush = (lx: number, ly: number) => {
+    if (lx < 0 || ly < 0 || lx >= rect.width || ly >= rect.height) return
+    const localIndex = ly * rect.width + lx
+    if (local[localIndex]) return
+    const globalIndex = (rect.y + ly) * width + (rect.x + lx)
+    if (mask[globalIndex]) return
+    local[localIndex] = 1
+    queue.push(localIndex)
+  }
+  for (let lx = 0; lx < rect.width; lx++) {
+    tryPush(lx, 0)
+    tryPush(lx, rect.height - 1)
+  }
+  for (let ly = 0; ly < rect.height; ly++) {
+    tryPush(0, ly)
+    tryPush(rect.width - 1, ly)
+  }
+  for (let head = 0; head < queue.length; head++) {
+    const localIndex = queue[head]
+    const lx = localIndex % rect.width
+    const ly = (localIndex / rect.width) | 0
+    tryPush(lx - 1, ly)
+    tryPush(lx + 1, ly)
+    tryPush(lx, ly - 1)
+    tryPush(lx, ly + 1)
+  }
+  for (let ly = 0; ly < rect.height; ly++) {
+    for (let lx = 0; lx < rect.width; lx++) {
+      const localIndex = ly * rect.width + lx
+      if (local[localIndex]) continue
+      const globalIndex = (rect.y + ly) * width + (rect.x + lx)
+      mask[globalIndex] = 1
+    }
+  }
+}
+
+function componentMask(component: Component, width: number, height: number): Uint8Array {
+  const mask = new Uint8Array(width * height)
+  for (const index of component.pixels) mask[index] = 1
+  fillMaskHoles(mask, component.rect, width)
   return mask
+}
+
+function mouthScore(component: Component, centerX: number, headRect: Rect): number {
+  const { rect } = component
+  const cx = rect.x + rect.width / 2
+  const cy = rect.y + rect.height / 2
+  const yBonus = (cy - headRect.y) / headRect.height
+  return component.area - Math.abs(cx - centerX) * 2 + yBonus * 20
 }
 
 function detectFacialParts(
@@ -410,51 +550,97 @@ function detectFacialParts(
   const headArea = countMask(headMask)
   if (headArea < 30) return { notes }
 
-  const dark = new Uint8Array(width * height)
+  // Reference colour: median of the face core (central, slightly lower part of
+  // the head). Usually skin or the flat face fill, even when hair dominates.
+  const coreIndices: number[] = []
+  const coreX0 = Math.floor(headRect.x + headRect.width * 0.2)
+  const coreX1 = Math.ceil(headRect.x + headRect.width * 0.8)
+  const coreY0 = Math.floor(headRect.y + headRect.height * 0.3)
+  const coreY1 = Math.ceil(headRect.y + headRect.height * 0.85)
+  for (let y = coreY0; y < coreY1; y++) {
+    for (let x = coreX0; x < coreX1; x++) {
+      const index = y * width + x
+      if (headMask[index]) coreIndices.push(index)
+    }
+  }
+  let samples = coreIndices
+  if (samples.length < 24) {
+    samples = []
+    for (let y = headRect.y; y < headRect.y + headRect.height; y++) {
+      for (let x = headRect.x; x < headRect.x + headRect.width; x++) {
+        const index = y * width + x
+        if (headMask[index]) samples.push(index)
+      }
+    }
+  }
+  if (samples.length < 12) return { notes }
+  const picked = sampleIndices(samples, 12000)
+  const reds: number[] = []
+  const greens: number[] = []
+  const blues: number[] = []
+  for (const index of picked) {
+    const offset = index * 4
+    reds.push(data[offset])
+    greens.push(data[offset + 1])
+    blues.push(data[offset + 2])
+  }
+  const reference = [medianOf(reds), medianOf(greens), medianOf(blues)]
+  const distances = picked.map((index) => colorDistance(data, index * 4, reference))
+  const spread = medianOf(distances)
+  const threshold = Math.max(40, Math.min(110, spread * 2.6 + 26))
+
+  const candidate = new Uint8Array(width * height)
   for (let y = headRect.y; y < headRect.y + headRect.height; y++) {
     for (let x = headRect.x; x < headRect.x + headRect.width; x++) {
       const index = y * width + x
       if (!headMask[index]) continue
-      const offset = index * 4
-      const luminance = 0.299 * data[offset] + 0.587 * data[offset + 1] + 0.114 * data[offset + 2]
-      if (luminance < 95) dark[index] = 1
+      if (colorDistance(data, index * 4, reference) > threshold) candidate[index] = 1
     }
   }
 
-  const components = connectedComponents(dark, width, height).filter((component) => {
+  const components = connectedComponents(candidate, width, height).filter((component) => {
     const { rect } = component
     return (
-      component.area >= Math.max(4, headArea * 0.0006) &&
-      component.area <= headArea * 0.09 &&
-      rect.width <= headRect.width * 0.5 &&
-      rect.height <= headRect.height * 0.55
+      component.area >= Math.max(3, headArea * 0.0006) &&
+      component.area <= headArea * 0.12 &&
+      rect.width <= headRect.width * 0.55 &&
+      rect.height <= headRect.height * 0.6 &&
+      rect.x > headRect.x &&
+      rect.x + rect.width < headRect.x + headRect.width
     )
   })
 
   const centerX = headRect.x + headRect.width / 2
-  const eyeCandidates = components
+  const eyeZone = components
     .filter((component) => {
       const cy = component.rect.y + component.rect.height / 2
-      return cy < headRect.y + headRect.height * 0.66
+      return cy >= headRect.y + headRect.height * 0.08 && cy <= headRect.y + headRect.height * 0.68
     })
     .sort((a, b) => b.area - a.area)
 
   let eyePair: [Component, Component] | null = null
   let bestScore = 0
-  for (let i = 0; i < eyeCandidates.length; i++) {
-    for (let j = i + 1; j < eyeCandidates.length; j++) {
-      const a = eyeCandidates[i]
-      const b = eyeCandidates[j]
+  for (let i = 0; i < eyeZone.length; i++) {
+    for (let j = i + 1; j < eyeZone.length; j++) {
+      const a = eyeZone[i]
+      const b = eyeZone[j]
       const ax = a.rect.x + a.rect.width / 2
       const bx = b.rect.x + b.rect.width / 2
       const ay = a.rect.y + a.rect.height / 2
       const by = b.rect.y + b.rect.height / 2
       const oppositeSides = (ax < centerX && bx > centerX) || (bx < centerX && ax > centerX)
       if (!oppositeSides) continue
-      if (Math.abs(ay - by) > headRect.height * 0.18) continue
+      if (Math.abs(ay - by) > headRect.height * 0.16) continue
       const ratio = a.area / b.area
-      if (ratio < 0.3 || ratio > 3.3) continue
-      const score = a.area + b.area - Math.abs(ay - by) * 2
+      if (ratio < 0.35 || ratio > 2.85) continue
+      const symmetry = Math.abs((ax + bx) / 2 - centerX)
+      if (symmetry > headRect.width * 0.22) continue
+      const sizeSimilarity = Math.min(a.area, b.area) / Math.max(a.area, b.area)
+      const score =
+        Math.min(a.area, b.area) * 2 +
+        sizeSimilarity * 50 -
+        Math.abs(ay - by) * 2.5 -
+        symmetry * 1.5
       if (score > bestScore) {
         bestScore = score
         eyePair = [a, b]
@@ -462,24 +648,31 @@ function detectFacialParts(
     }
   }
 
-  const selected = new Set<Component>()
+  const masks = new Map<Component, Uint8Array>()
+  const maskFor = (component: Component): Uint8Array => {
+    let mask = masks.get(component)
+    if (!mask) {
+      mask = componentMask(component, width, height)
+      masks.set(component, mask)
+    }
+    return mask
+  }
+
+  const selected: Component[] = []
   let eyeL: RawPart | undefined
   let eyeR: RawPart | undefined
   if (eyePair) {
     const sorted = [...eyePair].sort(
       (a, b) => a.rect.x + a.rect.width / 2 - (b.rect.x + b.rect.width / 2)
     )
-    selected.add(sorted[0])
-    selected.add(sorted[1])
-    const left = makeRawPart('eyeL', maskFromPixels(sorted[0].pixels, width * height), width, height)
-    const right = makeRawPart('eyeR', maskFromPixels(sorted[1].pixels, width * height), width, height)
-    eyeL = left ?? undefined
-    eyeR = right ?? undefined
-  } else if (eyeCandidates.length === 1) {
-    const only = eyeCandidates[0]
-    selected.add(only)
+    selected.push(sorted[0], sorted[1])
+    eyeL = makeRawPart('eyeL', maskFor(sorted[0]), width, height) ?? undefined
+    eyeR = makeRawPart('eyeR', maskFor(sorted[1]), width, height) ?? undefined
+  } else if (eyeZone.length === 1) {
+    const only = eyeZone[0]
+    selected.push(only)
     const isLeft = only.rect.x + only.rect.width / 2 < centerX
-    const part = makeRawPart(isLeft ? 'eyeL' : 'eyeR', maskFromPixels(only.pixels, width * height), width, height)
+    const part = makeRawPart(isLeft ? 'eyeL' : 'eyeR', maskFor(only), width, height)
     if (part) {
       if (isLeft) eyeL = part
       else eyeR = part
@@ -487,34 +680,276 @@ function detectFacialParts(
     }
   }
 
+  const eyeBottom = eyePair
+    ? Math.max(
+        eyePair[0].rect.y + eyePair[0].rect.height,
+        eyePair[1].rect.y + eyePair[1].rect.height
+      )
+    : headRect.y + headRect.height * 0.35
   const mouthCandidates = components
     .filter((component) => {
-      if (selected.has(component)) return false
+      if (selected.includes(component)) return false
       const { rect } = component
       const cx = rect.x + rect.width / 2
       const cy = rect.y + rect.height / 2
       return (
-        cy > headRect.y + headRect.height * 0.46 &&
-        rect.width >= rect.height * 1.05 &&
-        Math.abs(cx - centerX) < headRect.width * 0.3
+        cy > eyeBottom + headRect.height * 0.03 &&
+        cy > headRect.y + headRect.height * 0.45 &&
+        cy < headRect.y + headRect.height * 0.97 &&
+        Math.abs(cx - centerX) < headRect.width * 0.3 &&
+        rect.width >= rect.height * 0.55 &&
+        rect.width <= headRect.width * 0.6
       )
     })
-    .sort((a, b) => b.area - a.area)
+    .sort((a, b) => mouthScore(b, centerX, headRect) - mouthScore(a, centerX, headRect))
 
   let mouth: RawPart | undefined
   if (mouthCandidates.length) {
     const chosen = mouthCandidates[0]
-    selected.add(chosen)
-    mouth = makeRawPart('mouth', maskFromPixels(chosen.pixels, width * height), width, height) ?? undefined
+    selected.push(chosen)
+    mouth = makeRawPart('mouth', maskFor(chosen), width, height) ?? undefined
   }
 
   // Remove eyes/mouth pixels from the head cutout so the features can blink and
   // move independently without a duplicate face underneath.
   for (const component of selected) {
-    for (const index of component.pixels) headMask[index] = 0
+    const mask = maskFor(component)
+    const { rect } = component
+    for (let y = rect.y; y < rect.y + rect.height; y++) {
+      for (let x = rect.x; x < rect.x + rect.width; x++) {
+        const index = y * width + x
+        if (mask[index]) headMask[index] = 0
+      }
+    }
   }
 
   return { eyeL, eyeR, mouth, notes }
+}
+
+interface BandSplit {
+  torso: Uint8Array
+  armL: Uint8Array
+  armR: Uint8Array
+  notes: string[]
+}
+
+function splitTorsoBand(
+  alpha: Uint8Array,
+  width: number,
+  height: number,
+  bbox: Rect,
+  neckY: number,
+  hipY: number
+): BandSplit {
+  const size = width * height
+  const torso = new Uint8Array(size)
+  const armL = new Uint8Array(size)
+  const armR = new Uint8Array(size)
+  const notes: string[] = []
+  const bandMask = new Uint8Array(size)
+  let bandArea = 0
+  for (let y = neckY; y < hipY; y++) {
+    for (let x = bbox.x; x < bbox.x + bbox.width; x++) {
+      const index = y * width + x
+      if (alpha[index]) {
+        bandMask[index] = 1
+        bandArea += 1
+      }
+    }
+  }
+  if (bandArea === 0) return { torso, armL, armR, notes }
+
+  const centerOf = (component: Component) => component.rect.x + component.rect.width / 2
+  const roleMask = (role: 'torso' | 'armL' | 'armR') =>
+    role === 'torso' ? torso : role === 'armL' ? armL : armR
+  const paint = (component: Component, mask: Uint8Array) => {
+    for (const index of component.pixels) mask[index] = 1
+  }
+
+  const assign = (significant: Component[], all: Component[]) => {
+    const sorted = [...significant].sort((a, b) => centerOf(a) - centerOf(b))
+    let torsoMain: Component | undefined
+    let armLMain: Component | undefined
+    let armRMain: Component | undefined
+    if (sorted.length === 1) {
+      torsoMain = sorted[0]
+    } else if (sorted.length === 2) {
+      torsoMain = sorted[0].area >= sorted[1].area ? sorted[0] : sorted[1]
+      const other = torsoMain === sorted[0] ? sorted[1] : sorted[0]
+      if (centerOf(other) < centerOf(torsoMain)) armLMain = other
+      else armRMain = other
+    } else {
+      armLMain = sorted[0]
+      armRMain = sorted[sorted.length - 1]
+      const middle = sorted.slice(1, -1)
+      torsoMain = middle.reduce((best, item) => (item.area > best.area ? item : best), middle[0])
+    }
+    const roleOf = new Map<Component, 'torso' | 'armL' | 'armR'>()
+    if (torsoMain) roleOf.set(torsoMain, 'torso')
+    if (armLMain) roleOf.set(armLMain, 'armL')
+    if (armRMain) roleOf.set(armRMain, 'armR')
+    const mains = [...roleOf.keys()]
+    for (const component of all) {
+      if (roleOf.has(component)) continue
+      const cx = centerOf(component)
+      let bestRole: 'torso' | 'armL' | 'armR' = 'torso'
+      let bestDistance = Number.POSITIVE_INFINITY
+      for (const main of mains) {
+        const distance = Math.abs(cx - centerOf(main))
+        if (distance < bestDistance) {
+          bestDistance = distance
+          bestRole = roleOf.get(main) ?? 'torso'
+        }
+      }
+      roleOf.set(component, bestRole)
+    }
+    for (const [component, role] of roleOf) paint(component, roleMask(role))
+  }
+
+  const full = connectedComponents(bandMask, width, height).filter(
+    (component) => component.area >= 4
+  )
+  const significant = full.filter((component) => component.area >= bandArea * 0.03)
+  if (significant.length >= 2) {
+    assign(significant, full)
+    return { torso, armL, armR, notes }
+  }
+
+  // One connected blob: the arms may only be attached at the shoulders.
+  const shoulderY = findShoulderRow(alpha, width, bbox, neckY, hipY)
+  const upperSignificant: Component[] = []
+  if (shoulderY > neckY) {
+    const upperMask = new Uint8Array(size)
+    const lowerMask = new Uint8Array(size)
+    for (let y = neckY; y < hipY; y++) {
+      for (let x = bbox.x; x < bbox.x + bbox.width; x++) {
+        const index = y * width + x
+        if (!alpha[index]) continue
+        if (y < shoulderY) upperMask[index] = 1
+        else lowerMask[index] = 1
+      }
+    }
+    // Only sizeable blobs above the shoulders belong to the torso; stray
+    // matting fringe around the arms is ignored.
+    const upperFull = connectedComponents(upperMask, width, height).filter(
+      (component) => component.area >= 4
+    )
+    for (const component of upperFull) {
+      if (component.area >= bandArea * 0.02) upperSignificant.push(component)
+    }
+    const lowerFull = connectedComponents(lowerMask, width, height).filter(
+      (component) => component.area >= 4
+    )
+    const lowerSignificant = lowerFull.filter((component) => component.area >= bandArea * 0.03)
+    if (lowerSignificant.length >= 2) {
+      for (const component of upperSignificant) paint(component, torso)
+      assign(lowerSignificant, lowerFull)
+      notes.push('手臂和身体连在一起，按轮廓估算切分')
+      return { torso, armL, armR, notes }
+    }
+  }
+
+  const widths = rowWidths(alpha, width, bbox)
+  let minWidth = Number.POSITIVE_INFINITY
+  let maxWidth = 0
+  for (let y = neckY; y < hipY; y++) {
+    const row = y - bbox.y
+    if (row < 0 || row >= widths.length) continue
+    const w = widths[row]
+    if (w <= 0) continue
+    minWidth = Math.min(minWidth, w)
+    maxWidth = Math.max(maxWidth, w)
+  }
+  if (maxWidth > 0 && maxWidth / Math.max(1, minWidth) >= 1.35) {
+    const leftArmX = bbox.x + bbox.width * 0.22
+    const rightArmX = bbox.x + bbox.width * 0.78
+    for (const component of upperSignificant) paint(component, torso)
+    for (let y = shoulderY; y < hipY; y++) {
+      for (let x = bbox.x; x < bbox.x + bbox.width; x++) {
+        const index = y * width + x
+        if (!alpha[index]) continue
+        if (x < leftArmX) armL[index] = 1
+        else if (x >= rightArmX) armR[index] = 1
+        else torso[index] = 1
+      }
+    }
+    notes.push('手臂和身体连在一起，按轮廓估算切分')
+    return { torso, armL, armR, notes }
+  }
+
+  for (let y = neckY; y < hipY; y++) {
+    for (let x = bbox.x; x < bbox.x + bbox.width; x++) {
+      const index = y * width + x
+      if (alpha[index]) torso[index] = 1
+    }
+  }
+  return { torso, armL, armR, notes }
+}
+
+function splitLegs(
+  alpha: Uint8Array,
+  width: number,
+  height: number,
+  bbox: Rect,
+  hipY: number
+): { legL: Uint8Array; legR: Uint8Array; notes: string[] } {
+  const size = width * height
+  const legL = new Uint8Array(size)
+  const legR = new Uint8Array(size)
+  const notes: string[] = []
+  const legMask = new Uint8Array(size)
+  let legArea = 0
+  const bottom = bbox.y + bbox.height
+  for (let y = hipY; y < bottom; y++) {
+    for (let x = bbox.x; x < bbox.x + bbox.width; x++) {
+      const index = y * width + x
+      if (alpha[index]) {
+        legMask[index] = 1
+        legArea += 1
+      }
+    }
+  }
+  if (legArea === 0) return { legL, legR, notes }
+
+  const centerX = bbox.x + bbox.width / 2
+  const full = connectedComponents(legMask, width, height).filter(
+    (component) => component.area >= 4
+  )
+  const significant = full.filter((component) => component.area >= legArea * 0.05)
+  if (significant.length >= 2) {
+    const sorted = [...significant].sort(
+      (a, b) => a.rect.x + a.rect.width / 2 - (b.rect.x + b.rect.width / 2)
+    )
+    const leftMain = sorted[0]
+    const rightMain = sorted[sorted.length - 1]
+    const leftCx = leftMain.rect.x + leftMain.rect.width / 2
+    const rightCx = rightMain.rect.x + rightMain.rect.width / 2
+    for (const component of full) {
+      const cx = component.rect.x + component.rect.width / 2
+      const target = Math.abs(cx - leftCx) <= Math.abs(cx - rightCx) ? legL : legR
+      for (const index of component.pixels) target[index] = 1
+    }
+    for (let y = hipY; y < bottom; y++) {
+      for (let x = bbox.x; x < bbox.x + bbox.width; x++) {
+        const index = y * width + x
+        if (!legMask[index] || legL[index] || legR[index]) continue
+        if (x < centerX) legL[index] = 1
+        else legR[index] = 1
+      }
+    }
+    return { legL, legR, notes }
+  }
+
+  for (let y = hipY; y < bottom; y++) {
+    for (let x = bbox.x; x < bbox.x + bbox.width; x++) {
+      const index = y * width + x
+      if (!alpha[index]) continue
+      if (x < centerX) legL[index] = 1
+      else legR[index] = 1
+    }
+  }
+  notes.push('腿连在一起，按中线估算切分')
+  return { legL, legR, notes }
 }
 
 export function analyzeImageData(imageData: ImageData): Analysis {
@@ -525,35 +960,18 @@ export function analyzeImageData(imageData: ImageData): Analysis {
   if (bbox.width < 24 || bbox.height < 24) throw new Error('主体太小了，至少需要 24×24 像素')
 
   const totalArea = countMask(alpha)
-  const neckY = findNarrowRow(alpha, width, bbox, 0.18, 0.48, bbox.y + bbox.height * 0.34)
-  const hipY = findNarrowRow(alpha, width, bbox, 0.55, 0.8, bbox.y + bbox.height * 0.68)
-  const leftArmX = bbox.x + bbox.width * 0.22
-  const rightArmX = bbox.x + bbox.width * 0.78
-  const centerX = bbox.x + bbox.width / 2
   const size = width * height
+  const neckY = findValleyRow(alpha, width, bbox, 0.16, 0.5, bbox.y + bbox.height * 0.34)
+  const hipY = Math.max(
+    neckY + 2,
+    findValleyRow(alpha, width, bbox, 0.5, 0.84, bbox.y + bbox.height * 0.68)
+  )
 
   const headMask = new Uint8Array(size)
-  const torsoMask = new Uint8Array(size)
-  const armLMask = new Uint8Array(size)
-  const armRMask = new Uint8Array(size)
-  const legLMask = new Uint8Array(size)
-  const legRMask = new Uint8Array(size)
-
-  for (let y = bbox.y; y < bbox.y + bbox.height; y++) {
+  for (let y = bbox.y; y < neckY; y++) {
     for (let x = bbox.x; x < bbox.x + bbox.width; x++) {
       const index = y * width + x
-      if (!alpha[index]) continue
-      if (y < neckY) {
-        headMask[index] = 1
-      } else if (y < hipY) {
-        if (x < leftArmX) armLMask[index] = 1
-        else if (x >= rightArmX) armRMask[index] = 1
-        else torsoMask[index] = 1
-      } else if (x < centerX) {
-        legLMask[index] = 1
-      } else {
-        legRMask[index] = 1
-      }
+      if (alpha[index]) headMask[index] = 1
     }
   }
 
@@ -561,17 +979,19 @@ export function analyzeImageData(imageData: ImageData): Analysis {
   const facial = headRect
     ? detectFacialParts(headMask, headRect, imageData)
     : { notes: [] as string[] }
+  const band = splitTorsoBand(alpha, width, height, bbox, neckY, hipY)
+  const legs = splitLegs(alpha, width, height, bbox, hipY)
 
   const parts: RawPart[] = []
   const add = (part: RawPart | null) => {
     if (part) parts.push(part)
   }
   add(makeRawPart('head', headMask, width, height))
-  add(makeRawPart('torso', torsoMask, width, height))
-  add(makeRawPart('armL', armLMask, width, height))
-  add(makeRawPart('armR', armRMask, width, height))
-  add(makeRawPart('legL', legLMask, width, height))
-  add(makeRawPart('legR', legRMask, width, height))
+  add(makeRawPart('torso', band.torso, width, height))
+  add(makeRawPart('armL', band.armL, width, height))
+  add(makeRawPart('armR', band.armR, width, height))
+  add(makeRawPart('legL', legs.legL, width, height))
+  add(makeRawPart('legR', legs.legR, width, height))
   add(facial.eyeL ?? null)
   add(facial.eyeR ?? null)
   add(facial.mouth ?? null)
@@ -581,8 +1001,10 @@ export function analyzeImageData(imageData: ImageData): Analysis {
   }
 
   const labels = new Set(parts.map((part) => part.label))
-  const notes = [...facial.notes]
+  const notes = [...facial.notes, ...band.notes, ...legs.notes]
   let score = 100
+  if (band.notes.length) score -= 4
+  if (legs.notes.length) score -= 4
 
   if (!labels.has('eyeL') || !labels.has('eyeR')) {
     score -= 12

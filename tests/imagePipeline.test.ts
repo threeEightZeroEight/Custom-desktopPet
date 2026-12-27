@@ -39,6 +39,112 @@ function makeCharacterImage(width = 200, height = 300): ImageData {
   return { width, height, data, colorSpace: 'srgb' } as ImageData
 }
 
+describe('facial feature detection', () => {
+  function makeOutlinedFace(width = 200, height = 300): ImageData {
+    const data = new Uint8ClampedArray(width * height * 4)
+    const paint = (x: number, y: number, r: number, g: number, b: number, a = 255) => {
+      if (x < 0 || y < 0 || x >= width || y >= height) return
+      const offset = (y * width + x) * 4
+      data[offset] = r
+      data[offset + 1] = g
+      data[offset + 2] = b
+      data[offset + 3] = a
+    }
+    const ellipse = (cx: number, cy: number, rx: number, ry: number, r: number, g: number, b: number) => {
+      for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) {
+        for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
+          const dx = (x - cx) / rx
+          const dy = (y - cy) / ry
+          if (dx * dx + dy * dy <= 1) paint(x, y, r, g, b)
+        }
+      }
+    }
+    const rect = (x0: number, y0: number, x1: number, y1: number, r: number, g: number, b: number) => {
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) paint(x, y, r, g, b)
+    }
+    const SKIN = [240, 200, 160] as const
+    const INK = [20, 20, 20] as const
+    ellipse(100, 68, 46, 42, ...SKIN)
+    rect(60, 108, 140, 200, 60, 110, 190)
+    rect(30, 120, 58, 190, 60, 110, 190)
+    rect(142, 120, 170, 190, 60, 110, 190)
+    rect(68, 198, 98, 282, 40, 70, 130)
+    rect(102, 198, 132, 282, 40, 70, 130)
+    // Outlined eyes: dark rings with skin-coloured interiors (same colour as the face).
+    for (const cx of [82, 118]) {
+      ellipse(cx, 64, 9, 11, ...INK)
+      ellipse(cx, 64, 6, 8, ...SKIN)
+    }
+    // Round open mouth.
+    ellipse(100, 92, 8, 7, 200, 60, 60)
+
+    return { width, height, data, colorSpace: 'srgb' } as ImageData
+  }
+
+  it('finds outlined eyes and round mouths by contrast, filling holes', () => {
+    const analysis = analyzeImageData(makeOutlinedFace())
+    const byLabel = new Map(analysis.parts.map((part) => [part.label, part]))
+    const eyeL = byLabel.get('eyeL')
+    const eyeR = byLabel.get('eyeR')
+    const mouth = byLabel.get('mouth')
+    expect(eyeL).toBeDefined()
+    expect(eyeR).toBeDefined()
+    expect(mouth).toBeDefined()
+    // Filled eyes cover the whole ellipse, not just the dark ring.
+    expect(eyeL!.area).toBeGreaterThan(240)
+    expect(eyeL!.rect.width).toBeGreaterThanOrEqual(17)
+    expect(mouth!.rect.width).toBeGreaterThanOrEqual(14)
+    expect(mouth!.rect.height).toBeGreaterThanOrEqual(12)
+    expect(analysis.fitScore).toBeGreaterThanOrEqual(95)
+  })
+})
+
+describe('body silhouette splitting', () => {
+  function makeMergedArmsCharacter(width = 200, height = 300): ImageData {
+    const data = new Uint8ClampedArray(width * height * 4)
+    const paint = (x: number, y: number, r: number, g: number, b: number) => {
+      if (x < 0 || y < 0 || x >= width || y >= height) return
+      const offset = (y * width + x) * 4
+      data[offset] = r
+      data[offset + 1] = g
+      data[offset + 2] = b
+      data[offset + 3] = 255
+    }
+    const ellipse = (cx: number, cy: number, rx: number, ry: number, r: number, g: number, b: number) => {
+      for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) {
+        for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
+          const dx = (x - cx) / rx
+          const dy = (y - cy) / ry
+          if (dx * dx + dy * dy <= 1) paint(x, y, r, g, b)
+        }
+      }
+    }
+    const rect = (x0: number, y0: number, x1: number, y1: number, r: number, g: number, b: number) => {
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) paint(x, y, r, g, b)
+    }
+    ellipse(100, 68, 46, 42, 242, 139, 107)
+    // Torso and arms touch (no background gap between them).
+    rect(60, 108, 140, 200, 47, 143, 131)
+    rect(30, 120, 62, 190, 232, 117, 90)
+    rect(138, 120, 170, 190, 232, 117, 90)
+    rect(68, 198, 98, 282, 37, 111, 102)
+    rect(102, 198, 132, 282, 37, 111, 102)
+    return { width, height, data, colorSpace: 'srgb' } as ImageData
+  }
+
+  it('carves merged arms only below the shoulders and adds a note', () => {
+    const analysis = analyzeImageData(makeMergedArmsCharacter())
+    const byLabel = new Map(analysis.parts.map((part) => [part.label, part]))
+    expect(byLabel.get('armL')).toBeDefined()
+    expect(byLabel.get('armR')).toBeDefined()
+    expect(byLabel.get('torso')).toBeDefined()
+    expect(byLabel.get('torso')!.rect.y).toBeLessThan(115)
+    expect(byLabel.get('armL')!.rect.y).toBeGreaterThanOrEqual(119)
+    expect(byLabel.get('armR')!.rect.y).toBeGreaterThanOrEqual(119)
+    expect(analysis.notes.some((note) => note.includes('手臂和身体连在一起'))).toBe(true)
+  })
+})
+
 describe('local heuristic image pipeline', () => {
   it('splits a simple character into semantic parts', () => {
     const analysis = analyzeImageData(makeCharacterImage())
