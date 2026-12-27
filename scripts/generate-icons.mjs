@@ -9,18 +9,25 @@ await mkdir(outDir, { recursive: true })
 
 const iconSvg = `
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="120" fill="#ef6f53"/>
-  <path d="M126 186 L142 84 L224 142 Z" fill="#fff4df"/>
-  <path d="M386 186 L370 84 L288 142 Z" fill="#fff4df"/>
-  <path d="M112 262 C112 160 192 112 256 112 C320 112 400 160 400 262 L400 356 C400 414 350 448 256 448 C162 448 112 414 112 356 Z" fill="#fff4df"/>
-  <circle cx="198" cy="258" r="26" fill="#27211e"/>
-  <circle cx="314" cy="258" r="26" fill="#27211e"/>
-  <circle cx="206" cy="248" r="8" fill="#fff4df"/>
-  <circle cx="322" cy="248" r="8" fill="#fff4df"/>
-  <path d="M226 318 Q256 346 286 318" fill="none" stroke="#27211e" stroke-width="14" stroke-linecap="round"/>
-  <path d="M256 352 L256 398" stroke="#ef6f53" stroke-width="10" stroke-linecap="round" stroke-dasharray="4 16"/>
-  <path d="M168 364 L196 388 L224 372" fill="none" stroke="#ef6f53" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M288 372 L316 388 L344 364" fill="none" stroke="#ef6f53" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect width="512" height="512" rx="112" fill="#0b0b0b"/>
+  <!-- torso -->
+  <rect x="168" y="384" width="176" height="86" rx="18" fill="#fbfaf5"/>
+  <rect x="232" y="408" width="48" height="42" rx="6" fill="#0b0b0b"/>
+  <rect x="247" y="421" width="18" height="16" rx="3" fill="#fbfaf5"/>
+  <!-- tuft -->
+  <rect x="238" y="66" width="36" height="56" rx="8" fill="#fbfaf5"/>
+  <!-- ears -->
+  <rect x="128" y="88" width="72" height="104" rx="10" fill="#fbfaf5"/>
+  <rect x="312" y="88" width="72" height="104" rx="10" fill="#fbfaf5"/>
+  <!-- head -->
+  <rect x="92" y="148" width="328" height="244" rx="30" fill="#fbfaf5"/>
+  <!-- eyes -->
+  <rect x="172" y="220" width="52" height="68" rx="12" fill="#0b0b0b"/>
+  <rect x="288" y="220" width="52" height="68" rx="12" fill="#0b0b0b"/>
+  <rect x="182" y="232" width="14" height="16" rx="2" fill="#fbfaf5"/>
+  <rect x="298" y="232" width="14" height="16" rx="2" fill="#fbfaf5"/>
+  <!-- mouth -->
+  <path d="M196 322 L228 346 L256 320 L284 346 L316 322" fill="none" stroke="#0b0b0b" stroke-width="14" stroke-linejoin="miter" stroke-linecap="butt"/>
 </svg>`
 
 const traySvg = `
@@ -28,14 +35,15 @@ const traySvg = `
   <defs>
     <mask id="cut">
       <rect width="64" height="64" fill="white"/>
-      <circle cx="23" cy="34" r="4" fill="black"/>
-      <circle cx="41" cy="34" r="4" fill="black"/>
+      <rect x="18" y="27" width="8" height="11" rx="1.5" fill="black"/>
+      <rect x="38" y="27" width="8" height="11" rx="1.5" fill="black"/>
     </mask>
   </defs>
   <g mask="url(#cut)" fill="#000">
-    <path d="M10 25 L12 9 L23 18 Z"/>
-    <path d="M54 25 L52 9 L41 18 Z"/>
-    <path d="M8 36 C8 22 18 16 32 16 C46 16 56 22 56 36 L56 45 C56 53 47 57 32 57 C17 57 8 53 8 45 Z"/>
+    <rect x="28" y="2" width="8" height="10" rx="2"/>
+    <rect x="10" y="6" width="14" height="18" rx="3"/>
+    <rect x="40" y="6" width="14" height="18" rx="3"/>
+    <rect x="6" y="16" width="52" height="42" rx="7"/>
   </g>
 </svg>`
 
