@@ -1,4 +1,4 @@
-import type { PetAnimation, PetRig } from '../../shared/types'
+import type { PetAnimation, PetPart, PetRig } from '../../shared/types'
 import type { BonePose, Pose } from './rigMath'
 
 export type PetState = PetAnimation | 'idle' | 'walk' | 'fall' | 'drag' | 'react' | 'sleep'
@@ -294,14 +294,51 @@ function applyChaos(rig: PetRig, pose: Pose, time: number, abstractLevel: number
   }
 }
 
+/**
+ * Copies the blink / mouth pose channels onto every slot whose part is labelled
+ * as an eye or mouth, so manually sliced face parts animate like the canonical
+ * `slot-eyeL` / `slot-eyeR` / `slot-mouth` slots.
+ */
+function syncFaceSlots(rig: PetRig, pose: Pose, parts?: PetPart[]): void {
+  if (!parts || parts.length === 0) return
+  const labelByPart = new Map(parts.map((part) => [part.id, part.label]))
+  const sourceByLabel: Record<string, string> = {
+    eyeL: 'slot-eyeL',
+    eyeR: 'slot-eyeR',
+    mouth: 'slot-mouth'
+  }
+  const channels = ['dx', 'dy', 'sx', 'sy', 'rot'] as const
+  for (const rigSlot of rig.slots) {
+    const label = labelByPart.get(rigSlot.partId)
+    if (!label) continue
+    const sourceId = sourceByLabel[label]
+    if (!sourceId || rigSlot.id === sourceId) continue
+    const source = pose.slots[sourceId]
+    if (!source) continue
+    const target = pose.slots[rigSlot.id] ?? (pose.slots[rigSlot.id] = {})
+    for (const channel of channels) {
+      const value = source[channel]
+      if (value !== undefined) target[channel] = value
+    }
+  }
+}
+
 export function buildPose(
   rig: PetRig,
   state: PetState,
   time: number,
-  abstractLevel: number
+  abstractLevel: number,
+  parts?: PetPart[]
 ): Pose {
   const pose = emptyPose(rig)
   applyClip(rig, pose, state, time)
+  syncFaceSlots(rig, pose, parts)
+  // applyClip writes to the canonical face slots even when a rig has none;
+  // drop those phantom entries so the pose only covers real slots.
+  const slotIds = new Set(rig.slots.map((slot) => slot.id))
+  for (const id of Object.keys(pose.slots)) {
+    if (!slotIds.has(id)) delete pose.slots[id]
+  }
   applyChaos(rig, pose, time, abstractLevel)
   return pose
 }

@@ -435,11 +435,16 @@
             >×</button>
           </header>
           <div class="slice-toolbar">
+            <div id="slice-tools" class="slice-tools" role="group" data-i18n-aria="studio.sliceTools" aria-label="切图工具">
+              <button class="chip-btn active" type="button" data-slice-tool="rect" data-i18n="studio.sliceToolRect">矩形</button>
+              <button class="chip-btn" type="button" data-slice-tool="pen" data-i18n="studio.sliceToolPen">钢笔</button>
+              <button class="chip-btn" type="button" data-slice-tool="lasso" data-i18n="studio.sliceToolLasso">套索</button>
+            </div>
             <div id="slice-source-toggle" class="slice-sources">
               <button class="chip-btn" type="button" data-slice-source="matted" data-i18n="studio.sliceSourceMatted">去背图</button>
               <button class="chip-btn" type="button" data-slice-source="source" data-i18n="studio.sliceSourceOriginal">原图</button>
             </div>
-            <span class="slice-hint" data-i18n="studio.sliceHint">在图上拖拽框选要切下的区域</span>
+            <span id="slice-hint" class="slice-hint">在图上拖拽框选要切下的矩形区域</span>
             <span id="slice-readout" class="slice-readout">--</span>
           </div>
           <div class="slice-stage checker">
@@ -447,6 +452,19 @@
             <div id="slice-wrap" class="slice-wrap hidden">
               <canvas id="slice-canvas"></canvas>
               <div id="slice-box" class="slice-box hidden"></div>
+              <svg
+                id="slice-shape"
+                class="slice-shape hidden"
+                xmlns="http://www.w3.org/2000/svg"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                <path id="slice-shade" class="slice-shade" fill-rule="evenodd" d=""></path>
+                <polygon id="slice-poly" class="slice-poly" points=""></polygon>
+                <polyline id="slice-poly-line" class="slice-poly-line" points=""></polyline>
+                <line id="slice-close-hint" class="slice-close-hint" x1="0" y1="0" x2="0" y2="0"></line>
+                <g id="slice-vertices"></g>
+              </svg>
             </div>
           </div>
           <div class="slice-controls">
@@ -458,6 +476,7 @@
               <label for="slice-bone" data-i18n="studio.sliceBone">骨骼</label>
               <select id="slice-bone" class="studio-select"></select>
             </div>
+            <span id="slice-face-note" class="slice-note hidden"></span>
             <span id="slice-replace-note" class="slice-note hidden"></span>
             <div class="slice-actions">
               <button id="slice-cancel" class="btn ghost" type="button" data-i18n="studio.sliceCancel">取消</button>

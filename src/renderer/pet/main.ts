@@ -363,7 +363,8 @@ class PetActor {
       this.pack.rig,
       this.state,
       isOneShotState(this.state) ? this.stateTime : this.clock,
-      this.pack.rig.abstractLevel
+      this.pack.rig.abstractLevel,
+      this.pack.parts
     )
     context.save()
     context.translate(this.x, this.y)

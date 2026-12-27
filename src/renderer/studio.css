@@ -1781,6 +1781,11 @@ input:focus-visible,
   gap: 6px;
 }
 
+.slice-tools {
+  display: flex;
+  gap: 6px;
+}
+
 .slice-hint {
   flex: 1 1 auto;
   color: var(--muted);
@@ -1824,6 +1829,60 @@ input:focus-visible,
   background: rgba(255, 255, 255, 0.16);
   box-shadow: 0 0 0 1px #050505, 0 0 0 9999px rgba(0, 0, 0, 0.42);
   pointer-events: none;
+}
+
+.slice-shape {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.slice-shade {
+  fill: rgba(0, 0, 0, 0.42);
+  stroke: none;
+}
+
+.slice-poly {
+  fill: rgba(255, 255, 255, 0.14);
+  stroke: #fff;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.slice-poly-line {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.slice-close-hint {
+  stroke: rgba(255, 255, 255, 0.6);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 5;
+  vector-effect: non-scaling-stroke;
+}
+
+.slice-vertex {
+  fill: #050505;
+  stroke: #fff;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.slice-vertex.first {
+  fill: #fff;
+}
+
+.slice-vertex.dragging {
+  fill: #fff;
+  stroke: #050505;
 }
 
 .slice-loading {

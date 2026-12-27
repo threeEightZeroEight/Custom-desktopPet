@@ -6,6 +6,7 @@ import {
   moveSlot,
   normalizeSlotOrder,
   orderedSlots,
+  relabelPart,
   removePart,
   renamePart,
   replacePartImage,
@@ -153,6 +154,14 @@ describe('rig editing', () => {
     expect(removePart(pack, 'part-torso')).toBe(true)
     expect(removePart(pack, 'part-head')).toBe(false)
     expect(pack.parts).toHaveLength(1)
+  })
+
+  it('relabels a part, e.g. turning a slice into an eye or mouth', () => {
+    const pack = makePack()
+    expect(relabelPart(pack, 'part-armL', 'mouth')).toBe(true)
+    expect(pack.parts.find((part) => part.id === 'part-armL')?.label).toBe('mouth')
+    expect(relabelPart(pack, 'part-armL', 'mouth')).toBe(false)
+    expect(relabelPart(pack, 'missing', 'eyeL')).toBe(false)
   })
 
   it('adds a manually sliced part on the chosen bone at the cut position', () => {

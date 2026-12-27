@@ -5,7 +5,7 @@ import {
   isOneShotState,
   type PetState
 } from '../src/renderer/shared/animation'
-import type { PetRig } from '../src/shared/types'
+import type { PetPart, PetRig } from '../src/shared/types'
 
 const rig: PetRig = {
   version: 1,
@@ -92,5 +92,31 @@ describe('pet animation clips', () => {
     expect(calm.slots['slot-eyeL']?.dx ?? 0).toBe(0)
     expect(Math.abs(wild.slots['slot-eyeL']?.dx ?? 0)).toBeGreaterThan(1)
     expect(Math.abs(wild.bones['head']?.dx ?? 0)).toBeGreaterThan(1)
+  })
+
+  it('animates manually sliced face parts by their label', () => {
+    const slicedRig: PetRig = {
+      ...rig,
+      slots: [
+        { id: 'slot-eyeL', bone: 'head', partId: 'part-eyeL', x: -12, y: -10, z: 1 },
+        { id: 'slot-slice-eye', bone: 'head', partId: 'part-slice-eye', x: 12, y: -10, z: 2 },
+        { id: 'slot-slice-mouth', bone: 'head', partId: 'part-slice-mouth', x: 0, y: 12, z: 3 }
+      ]
+    }
+    const parts: PetPart[] = [
+      { id: 'part-eyeL', label: 'eyeL', dataUrl: 'data:a', width: 10, height: 10 },
+      { id: 'part-slice-eye', label: 'eyeR', dataUrl: 'data:b', width: 10, height: 10 },
+      { id: 'part-slice-mouth', label: 'mouth', dataUrl: 'data:c', width: 20, height: 8 }
+    ]
+    const blink = buildPose(slicedRig, 'idle', 4.3, 0, parts)
+    expect(blink.slots['slot-slice-eye'].sy).toBe(0.12)
+    expect(blink.slots['slot-slice-eye'].sy).toBe(blink.slots['slot-eyeL'].sy)
+    const react = buildPose(slicedRig, 'react', 0.35, 0, parts)
+    expect(react.slots['slot-slice-mouth'].sy).toBeGreaterThan(1)
+    expect(react.slots['slot-slice-mouth'].sy).toBeCloseTo(1.9, 5)
+    // Phantom canonical slots are not left behind when the rig has no slot-mouth.
+    expect(Object.keys(react.slots).sort()).toEqual(
+      ['slot-eyeL', 'slot-slice-eye', 'slot-slice-mouth'].sort()
+    )
   })
 })

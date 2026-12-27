@@ -23,11 +23,18 @@ import {
   type SliceMapping
 } from '../shared/imagePipeline'
 import {
-  EDITABLE_PART_LABELS,
+  distanceBetween,
+  isUsablePolygon,
+  MIN_SLICE_SIZE,
+  polygonBounds,
+  type Point
+} from '../shared/sliceGeometry'
+import {
   addPartFromSlice,
   moveSlot,
   normalizeSlotOrder,
   orderedSlots,
+  relabelPart,
   removePart,
   renamePart,
   replacePartImage,
@@ -38,10 +45,10 @@ import {
 } from '../shared/rigEditing'
 import { drawRig, loadPartImages } from '../shared/rigRuntime'
 
-function el<T extends HTMLElement>(id: string): T {
+function el<T extends Element>(id: string): T {
   const node = document.getElementById(id)
   if (!node) throw new Error(`Missing element: ${id}`)
-  return node as T
+  return node as unknown as T
 }
 
 const engineBadge = el<HTMLSpanElement>('engine-badge')
@@ -94,16 +101,25 @@ const partDeleteBtn = el<HTMLButtonElement>('part-delete-btn')
 const sliceDialog = el<HTMLDivElement>('slice-dialog')
 const sliceTitle = el<HTMLHeadingElement>('slice-title')
 const sliceClose = el<HTMLButtonElement>('slice-close')
+const sliceTools = el<HTMLDivElement>('slice-tools')
 const sliceSourceToggle = el<HTMLDivElement>('slice-source-toggle')
+const sliceHint = el<HTMLSpanElement>('slice-hint')
 const sliceReadout = el<HTMLSpanElement>('slice-readout')
 const sliceLoading = el<HTMLDivElement>('slice-loading')
 const sliceWrap = el<HTMLDivElement>('slice-wrap')
 const sliceCanvas = el<HTMLCanvasElement>('slice-canvas')
 const sliceBox = el<HTMLDivElement>('slice-box')
+const sliceShape = el<SVGSVGElement>('slice-shape')
+const sliceShade = el<SVGPathElement>('slice-shade')
+const slicePoly = el<SVGPolygonElement>('slice-poly')
+const slicePolyLine = el<SVGPolylineElement>('slice-poly-line')
+const sliceCloseHint = el<SVGLineElement>('slice-close-hint')
+const sliceVertices = el<SVGGElement>('slice-vertices')
 const sliceLabelField = el<HTMLDivElement>('slice-label-field')
 const sliceLabel = el<HTMLSelectElement>('slice-label')
 const sliceBoneField = el<HTMLDivElement>('slice-bone-field')
 const sliceBone = el<HTMLSelectElement>('slice-bone')
+const sliceFaceNote = el<HTMLSpanElement>('slice-face-note')
 const sliceReplaceNote = el<HTMLSpanElement>('slice-replace-note')
 const sliceCancel = el<HTMLButtonElement>('slice-cancel')
 const sliceConfirm = el<HTMLButtonElement>('slice-confirm')
@@ -153,6 +169,7 @@ let engineMode: 'onnx' | 'heuristic' | 'fallback' = 'fallback'
 let workingKey: MessageKey = 'studio.workingSplit'
 
 type SliceSourceKey = 'matted' | 'source'
+type SliceTool = 'rect' | 'pen' | 'lasso'
 
 interface SliceSource {
   key: SliceSourceKey
@@ -166,13 +183,22 @@ interface SliceSession {
   activeKey: SliceSourceKey
   imageData: ImageData | null
   mapping: SliceMapping | null
-  selection: Rect | null
   scale: number
-  drag: { startX: number; startY: number } | null
   token: number
+  tool: SliceTool
+  rect: Rect | null
+  rectDrag: { startX: number; startY: number } | null
+  penPoints: Point[]
+  penHover: Point | null
+  penClosed: boolean
+  penDragVertex: number | null
+  lassoPoints: Point[]
+  lassoClosed: boolean
+  lassoDragging: boolean
 }
 
 let sliceSession: SliceSession | null = null
+let preferredSliceTool: SliceTool = 'rect'
 
 interface LayoutPrefs {
   sidebarW?: number
@@ -749,11 +775,21 @@ function rebuildBoneOptions(select: HTMLSelectElement, value: string): void {
 
 function rebuildLabelOptions(select: HTMLSelectElement, value: string): void {
   select.innerHTML = ''
-  for (const label of EDITABLE_PART_LABELS) {
-    const option = document.createElement('option')
-    option.value = label
-    option.textContent = partLabel(label, lang)
-    select.appendChild(option)
+  const groups: { key: MessageKey; labels: PartLabel[] }[] = [
+    { key: 'studio.labelGroupBody', labels: ['head', 'torso', 'armL', 'armR', 'legL', 'legR'] },
+    { key: 'studio.labelGroupFace', labels: ['eyeL', 'eyeR', 'mouth'] },
+    { key: 'studio.labelGroupOther', labels: ['accessory'] }
+  ]
+  for (const group of groups) {
+    const optgroup = document.createElement('optgroup')
+    optgroup.label = tr(group.key)
+    for (const label of group.labels) {
+      const option = document.createElement('option')
+      option.value = label
+      option.textContent = partLabel(label, lang)
+      optgroup.appendChild(option)
+    }
+    select.appendChild(optgroup)
   }
   select.value = value
 }
@@ -912,26 +948,203 @@ partDeleteBtn.addEventListener('click', () => {
 
 /* ---------- 手动切图 ---------- */
 
-function updateSliceBox(): void {
+const FACE_LABELS: PartLabel[] = ['eyeL', 'eyeR', 'mouth']
+
+function sliceToolPoints(session: SliceSession): Point[] {
+  return session.tool === 'pen' ? session.penPoints : session.lassoPoints
+}
+
+function sliceToolClosed(session: SliceSession): boolean {
+  return session.tool === 'pen' ? session.penClosed : session.lassoClosed
+}
+
+function clearSliceSelection(session: SliceSession): void {
+  session.rect = null
+  session.rectDrag = null
+  session.penPoints = []
+  session.penHover = null
+  session.penClosed = false
+  session.penDragVertex = null
+  session.lassoPoints = []
+  session.lassoClosed = false
+  session.lassoDragging = false
+}
+
+function hasSliceSelection(session: SliceSession): boolean {
+  return (
+    session.rect !== null ||
+    session.penPoints.length > 0 ||
+    session.lassoPoints.length > 0 ||
+    session.penClosed ||
+    session.lassoClosed
+  )
+}
+
+interface SliceSelectionInfo {
+  ready: boolean
+  rect: Rect | null
+  polygon: Point[] | null
+  readout: string
+}
+
+function sliceSelectionInfo(session: SliceSession): SliceSelectionInfo {
+  const image = session.imageData
+  if (!image) return { ready: false, rect: null, polygon: null, readout: '--' }
+  if (session.tool === 'rect') {
+    const rect = session.rect
+    if (rect && rect.width >= 1 && rect.height >= 1) {
+      return {
+        ready: rect.width >= MIN_SLICE_SIZE && rect.height >= MIN_SLICE_SIZE,
+        rect,
+        polygon: null,
+        readout: tr('studio.sliceReadout', {
+          w: Math.round(rect.width),
+          h: Math.round(rect.height)
+        })
+      }
+    }
+    return { ready: false, rect: null, polygon: null, readout: tr('studio.sliceEmpty') }
+  }
+  const points = sliceToolPoints(session)
+  if (points.length === 0) {
+    return { ready: false, rect: null, polygon: null, readout: tr('studio.sliceEmpty') }
+  }
+  if (!sliceToolClosed(session)) {
+    return {
+      ready: false,
+      rect: null,
+      polygon: null,
+      readout:
+        session.tool === 'pen'
+          ? tr('studio.sliceDraft', { n: points.length })
+          : tr('studio.sliceEmpty')
+    }
+  }
+  const bounds = polygonBounds(points, image.width, image.height)
+  const ready = isUsablePolygon(points, image.width, image.height)
+  if (!bounds) return { ready: false, rect: null, polygon: null, readout: tr('studio.sliceEmpty') }
+  return {
+    ready,
+    rect: bounds,
+    polygon: points,
+    readout: ready
+      ? tr('studio.sliceReadout', { w: bounds.width, h: bounds.height })
+      : tr('studio.sliceTooSmall')
+  }
+}
+
+function renderSliceVertices(session: SliceSession): void {
+  sliceVertices.innerHTML = ''
+  if (session.tool !== 'pen' || !session.imageData) return
+  const radius = 5 / session.scale
+  const firstHover =
+    !session.penClosed &&
+    session.penPoints.length >= 3 &&
+    session.penHover !== null &&
+    distanceBetween(session.penHover, session.penPoints[0]) <= 10 / session.scale
+  session.penPoints.forEach((point, index) => {
+    const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle')
+    circle.setAttribute('cx', point.x.toFixed(2))
+    circle.setAttribute('cy', point.y.toFixed(2))
+    const big = index === session.penDragVertex || (index === 0 && firstHover)
+    circle.setAttribute('r', (big ? radius * 1.35 : radius).toFixed(2))
+    let cls = 'slice-vertex'
+    if (index === 0 && (session.penClosed || firstHover)) cls += ' first'
+    if (index === session.penDragVertex) cls += ' dragging'
+    circle.setAttribute('class', cls)
+    sliceVertices.appendChild(circle)
+  })
+}
+
+function updateSliceOverlay(): void {
   const session = sliceSession
   if (!session) return
-  const selection = session.selection
-  if (!selection || selection.width < 1 || selection.height < 1) {
-    sliceBox.classList.add('hidden')
-    sliceReadout.textContent = tr('studio.sliceEmpty')
-    sliceConfirm.disabled = true
-    return
+  const image = session.imageData
+  const rect = session.tool === 'rect' ? session.rect : null
+  const rectVisible = Boolean(rect && rect.width >= 1 && rect.height >= 1)
+  sliceBox.classList.toggle('hidden', !rectVisible)
+  if (rect && rectVisible) {
+    sliceBox.style.left = `${rect.x * session.scale}px`
+    sliceBox.style.top = `${rect.y * session.scale}px`
+    sliceBox.style.width = `${rect.width * session.scale}px`
+    sliceBox.style.height = `${rect.height * session.scale}px`
   }
-  sliceBox.classList.remove('hidden')
-  sliceBox.style.left = `${selection.x * session.scale}px`
-  sliceBox.style.top = `${selection.y * session.scale}px`
-  sliceBox.style.width = `${selection.width * session.scale}px`
-  sliceBox.style.height = `${selection.height * session.scale}px`
-  sliceReadout.textContent = tr('studio.sliceReadout', {
-    w: Math.round(selection.width),
-    h: Math.round(selection.height)
-  })
-  sliceConfirm.disabled = selection.width < 4 || selection.height < 4
+
+  const points = session.tool === 'rect' ? [] : sliceToolPoints(session)
+  const closed = session.tool !== 'rect' && sliceToolClosed(session)
+  const showSvg = Boolean(image && points.length > 0)
+  sliceShape.classList.toggle('hidden', !showSvg)
+  if (showSvg && image) {
+    sliceShape.setAttribute('viewBox', `0 0 ${image.width} ${image.height}`)
+    const format = (list: Point[]) =>
+      list.map((point) => `${point.x.toFixed(2)},${point.y.toFixed(2)}`).join(' ')
+    if (closed && points.length >= 3) {
+      slicePoly.setAttribute('points', format(points))
+      slicePoly.classList.remove('hidden')
+      slicePolyLine.classList.add('hidden')
+      sliceCloseHint.classList.add('hidden')
+      const outline = points
+        .map(
+          (point, index) =>
+            `${index === 0 ? 'M' : 'L'} ${point.x.toFixed(2)} ${point.y.toFixed(2)}`
+        )
+        .join(' ')
+      sliceShade.setAttribute(
+        'd',
+        `M 0 0 H ${image.width} V ${image.height} H 0 Z ${outline} Z`
+      )
+      sliceShade.classList.remove('hidden')
+    } else {
+      slicePoly.classList.add('hidden')
+      sliceShade.classList.add('hidden')
+      const preview = [...points]
+      if (session.tool === 'pen' && session.penHover) preview.push(session.penHover)
+      slicePolyLine.setAttribute('points', format(preview))
+      slicePolyLine.classList.remove('hidden')
+      if (session.tool === 'pen' && !session.penClosed && points.length >= 3) {
+        const anchor = session.penHover ?? points[points.length - 1]
+        sliceCloseHint.setAttribute('x1', anchor.x.toFixed(2))
+        sliceCloseHint.setAttribute('y1', anchor.y.toFixed(2))
+        sliceCloseHint.setAttribute('x2', points[0].x.toFixed(2))
+        sliceCloseHint.setAttribute('y2', points[0].y.toFixed(2))
+        sliceCloseHint.classList.remove('hidden')
+      } else {
+        sliceCloseHint.classList.add('hidden')
+      }
+    }
+    renderSliceVertices(session)
+  } else {
+    sliceVertices.innerHTML = ''
+  }
+
+  const info = sliceSelectionInfo(session)
+  sliceReadout.textContent = info.readout
+  sliceConfirm.disabled = !info.ready
+}
+
+function updateSliceToolUi(): void {
+  const session = sliceSession
+  if (!session) return
+  for (const button of sliceTools.querySelectorAll<HTMLButtonElement>('[data-slice-tool]')) {
+    const active = button.dataset.sliceTool === session.tool
+    button.classList.toggle('active', active)
+    button.setAttribute('aria-pressed', String(active))
+  }
+  sliceWrap.dataset.tool = session.tool
+  sliceHint.textContent =
+    session.tool === 'pen'
+      ? tr('studio.sliceHintPen')
+      : session.tool === 'lasso'
+        ? tr('studio.sliceHintLasso')
+        : tr('studio.sliceHint')
+}
+
+function updateSliceFaceNote(): void {
+  const session = sliceSession
+  if (!session) return
+  const isFace = FACE_LABELS.includes(sliceLabel.value as PartLabel)
+  sliceFaceNote.textContent = isFace ? tr('studio.sliceFaceNote') : ''
+  sliceFaceNote.classList.toggle('hidden', !isFace)
 }
 
 function setSliceSourceButtons(): void {
@@ -965,7 +1178,9 @@ function refreshSliceDialogTexts(): void {
     session.mode === 'replace' ? tr('studio.sliceConfirmReplace') : tr('studio.sliceConfirmAdd')
   rebuildLabelOptions(sliceLabel, sliceLabel.value || target?.label || 'accessory')
   rebuildBoneOptions(sliceBone, sliceBone.value)
-  updateSliceBox()
+  updateSliceToolUi()
+  updateSliceFaceNote()
+  updateSliceOverlay()
 }
 
 async function loadSliceSource(): Promise<void> {
@@ -976,6 +1191,7 @@ async function loadSliceSource(): Promise<void> {
   const token = session.token
   sliceWrap.classList.add('hidden')
   sliceBox.classList.add('hidden')
+  sliceShape.classList.add('hidden')
   sliceLoading.classList.remove('hidden')
   sliceReadout.textContent = '--'
   sliceConfirm.disabled = true
@@ -984,8 +1200,7 @@ async function loadSliceSource(): Promise<void> {
     if (!sliceSession || sliceSession !== session || session.token !== token) return
     session.imageData = imageData
     session.mapping = computeSliceMapping(imageData)
-    session.selection = null
-    session.drag = null
+    clearSliceSelection(session)
     sliceCanvas.width = imageData.width
     sliceCanvas.height = imageData.height
     const ctx = sliceCanvas.getContext('2d')
@@ -1000,9 +1215,10 @@ async function loadSliceSource(): Promise<void> {
     sliceWrap.style.width = `${cssW}px`
     sliceWrap.style.height = `${cssH}px`
     setSliceSourceButtons()
+    updateSliceToolUi()
     sliceLoading.classList.add('hidden')
     sliceWrap.classList.remove('hidden')
-    updateSliceBox()
+    updateSliceOverlay()
   } catch (error) {
     if (!sliceSession || sliceSession !== session) return
     closeSliceDialog()
@@ -1031,18 +1247,27 @@ function openSliceDialog(mode: 'add' | 'replace', targetPartId?: string): void {
     activeKey: sources[0].key,
     imageData: null,
     mapping: null,
-    selection: null,
     scale: 1,
-    drag: null,
-    token: (sliceSession?.token ?? 0) + 1
+    token: (sliceSession?.token ?? 0) + 1,
+    tool: preferredSliceTool,
+    rect: null,
+    rectDrag: null,
+    penPoints: [],
+    penHover: null,
+    penClosed: false,
+    penDragVertex: null,
+    lassoPoints: [],
+    lassoClosed: false,
+    lassoDragging: false
   }
-  sliceLabelField.classList.toggle('hidden', mode === 'replace')
+  sliceLabelField.classList.remove('hidden')
   sliceBoneField.classList.toggle('hidden', mode === 'replace')
   sliceReplaceNote.classList.toggle('hidden', mode !== 'replace')
   const defaultLabel = target?.label ?? 'accessory'
   rebuildLabelOptions(sliceLabel, defaultLabel)
   rebuildBoneOptions(sliceBone, defaultBoneForLabel(defaultLabel))
   sliceBox.classList.add('hidden')
+  sliceShape.classList.add('hidden')
   sliceWrap.classList.add('hidden')
   sliceLoading.classList.remove('hidden')
   refreshSliceDialogTexts()
@@ -1056,9 +1281,11 @@ function closeSliceDialog(): void {
   sliceDialog.classList.add('hidden')
   sliceWrap.classList.add('hidden')
   sliceBox.classList.add('hidden')
+  sliceShape.classList.add('hidden')
+  sliceVertices.innerHTML = ''
 }
 
-function slicePointFromEvent(event: PointerEvent): { x: number; y: number } {
+function slicePointFromEvent(event: PointerEvent): Point {
   const session = sliceSession
   if (!session?.imageData) return { x: 0, y: 0 }
   const rect = sliceCanvas.getBoundingClientRect()
@@ -1071,71 +1298,209 @@ function slicePointFromEvent(event: PointerEvent): { x: number; y: number } {
   }
 }
 
+function sliceVertexAt(session: SliceSession, point: Point, radiusPx: number): number {
+  if (session.tool !== 'pen') return -1
+  const limit = radiusPx / session.scale
+  let best = -1
+  let bestDistance = limit
+  session.penPoints.forEach((vertex, index) => {
+    const distance = distanceBetween(vertex, point)
+    if (distance <= bestDistance) {
+      bestDistance = distance
+      best = index
+    }
+  })
+  return best
+}
+
 sliceWrap.addEventListener('pointerdown', (event) => {
-  if (event.button !== 0 || !sliceSession?.imageData) return
+  const session = sliceSession
+  if (event.button !== 0 || !session?.imageData) return
   const point = slicePointFromEvent(event)
-  sliceSession.drag = { startX: point.x, startY: point.y }
-  sliceSession.selection = { x: point.x, y: point.y, width: 0, height: 0 }
-  sliceWrap.setPointerCapture(event.pointerId)
-  updateSliceBox()
+  if (session.tool === 'rect') {
+    session.rectDrag = { startX: point.x, startY: point.y }
+    session.rect = { x: point.x, y: point.y, width: 0, height: 0 }
+  } else if (session.tool === 'pen') {
+    const first = session.penPoints[0]
+    const nearFirst =
+      !session.penClosed &&
+      session.penPoints.length >= 3 &&
+      first !== undefined &&
+      distanceBetween(point, first) <= 10 / session.scale
+    if (nearFirst) {
+      session.penClosed = true
+      session.penHover = null
+      session.penDragVertex = null
+    } else if (session.penClosed) {
+      const vertex = sliceVertexAt(session, point, 9)
+      if (vertex >= 0) {
+        session.penDragVertex = vertex
+      } else {
+        session.penPoints = [point]
+        session.penClosed = false
+        session.penHover = null
+        session.penDragVertex = 0
+      }
+    } else {
+      const vertex = sliceVertexAt(session, point, 9)
+      if (vertex >= 0) {
+        session.penDragVertex = vertex
+      } else {
+        const last = session.penPoints[session.penPoints.length - 1]
+        if (!last || distanceBetween(last, point) > 2 / session.scale) {
+          session.penPoints.push(point)
+        }
+        session.penDragVertex = session.penPoints.length - 1
+      }
+    }
+  } else {
+    session.lassoPoints = [point]
+    session.lassoClosed = false
+    session.lassoDragging = true
+  }
+  try {
+    sliceWrap.setPointerCapture(event.pointerId)
+  } catch {
+    // Ignore if capture is unavailable.
+  }
+  updateSliceOverlay()
   event.preventDefault()
 })
 
 sliceWrap.addEventListener('pointermove', (event) => {
   const session = sliceSession
-  if (!session?.drag) return
+  if (!session?.imageData) return
   const point = slicePointFromEvent(event)
-  session.selection = {
-    x: Math.min(session.drag.startX, point.x),
-    y: Math.min(session.drag.startY, point.y),
-    width: Math.abs(point.x - session.drag.startX),
-    height: Math.abs(point.y - session.drag.startY)
+  if (session.tool === 'rect') {
+    if (!session.rectDrag) return
+    session.rect = {
+      x: Math.min(session.rectDrag.startX, point.x),
+      y: Math.min(session.rectDrag.startY, point.y),
+      width: Math.abs(point.x - session.rectDrag.startX),
+      height: Math.abs(point.y - session.rectDrag.startY)
+    }
+  } else if (session.tool === 'pen') {
+    if (session.penDragVertex !== null) {
+      if (session.penPoints[session.penDragVertex]) {
+        session.penPoints[session.penDragVertex] = point
+      }
+    } else if (!session.penClosed) {
+      session.penHover = point
+    }
+  } else {
+    if (!session.lassoDragging) return
+    const last = session.lassoPoints[session.lassoPoints.length - 1]
+    if (!last || distanceBetween(last, point) >= 2 / session.scale) {
+      session.lassoPoints.push(point)
+    }
   }
-  updateSliceBox()
+  updateSliceOverlay()
 })
 
-function endSliceDrag(event: PointerEvent): void {
+sliceWrap.addEventListener('dblclick', (event) => {
   const session = sliceSession
-  if (!session?.drag) return
-  session.drag = null
+  if (!session || session.tool !== 'pen' || session.penClosed || !session.imageData) return
+  if (session.penPoints.length >= 4) {
+    const last = session.penPoints[session.penPoints.length - 1]
+    const prev = session.penPoints[session.penPoints.length - 2]
+    if (distanceBetween(last, prev) <= 3 / session.scale) session.penPoints.pop()
+  }
+  if (session.penPoints.length >= 3) {
+    session.penClosed = true
+    session.penHover = null
+    session.penDragVertex = null
+    updateSliceOverlay()
+  }
+  event.preventDefault()
+})
+
+function endSlicePointer(event: PointerEvent): void {
+  const session = sliceSession
+  if (!session) return
+  if (session.tool === 'rect') {
+    if (!session.rectDrag) return
+    session.rectDrag = null
+    if (
+      session.rect &&
+      (session.rect.width < MIN_SLICE_SIZE || session.rect.height < MIN_SLICE_SIZE)
+    ) {
+      session.rect = null
+    }
+  } else if (session.tool === 'pen') {
+    if (session.penDragVertex === null) return
+    session.penDragVertex = null
+  } else {
+    if (!session.lassoDragging) return
+    session.lassoDragging = false
+    const image = session.imageData
+    if (image && isUsablePolygon(session.lassoPoints, image.width, image.height)) {
+      session.lassoClosed = true
+    } else {
+      session.lassoPoints = []
+      session.lassoClosed = false
+    }
+  }
   try {
     sliceWrap.releasePointerCapture(event.pointerId)
   } catch {
     // Ignore if capture was already released.
   }
-  if (session.selection && (session.selection.width < 4 || session.selection.height < 4)) {
-    session.selection = null
-  }
-  updateSliceBox()
+  updateSliceOverlay()
 }
 
-sliceWrap.addEventListener('pointerup', endSliceDrag)
-sliceWrap.addEventListener('pointercancel', endSliceDrag)
+sliceWrap.addEventListener('pointerup', endSlicePointer)
+sliceWrap.addEventListener('pointercancel', endSlicePointer)
+window.addEventListener('pointerup', (event) => {
+  const session = sliceSession
+  if (!session) return
+  if (session.rectDrag || session.penDragVertex !== null || session.lassoDragging) {
+    endSlicePointer(event)
+  }
+})
+window.addEventListener('pointercancel', (event) => {
+  const session = sliceSession
+  if (!session) return
+  if (session.rectDrag || session.penDragVertex !== null || session.lassoDragging) {
+    endSlicePointer(event)
+  }
+})
+
+function closePenPolygon(): boolean {
+  const session = sliceSession
+  if (!session || session.tool !== 'pen' || session.penClosed) return false
+  if (session.penPoints.length < 3) return false
+  session.penClosed = true
+  session.penHover = null
+  session.penDragVertex = null
+  updateSliceOverlay()
+  return true
+}
 
 async function confirmSlice(): Promise<void> {
   const session = sliceSession
   const pack = currentPack
   if (!session || !pack || !session.imageData || !session.mapping) return
-  const selection = session.selection
-  if (!selection || selection.width < 4 || selection.height < 4) {
+  const info = sliceSelectionInfo(session)
+  if (!info.ready || !info.rect) {
     showToast(tr('studio.toastSliceEmpty'))
     return
   }
-  const x = Math.max(0, Math.min(session.imageData.width - 1, Math.round(selection.x)))
-  const y = Math.max(0, Math.min(session.imageData.height - 1, Math.round(selection.y)))
+  const image = session.imageData
+  const x = Math.max(0, Math.min(image.width - 1, Math.round(info.rect.x)))
+  const y = Math.max(0, Math.min(image.height - 1, Math.round(info.rect.y)))
   const rect: Rect = {
     x,
     y,
-    width: Math.max(1, Math.min(session.imageData.width - x, Math.round(selection.width))),
-    height: Math.max(1, Math.min(session.imageData.height - y, Math.round(selection.height)))
+    width: Math.max(1, Math.min(image.width - x, Math.round(info.rect.width))),
+    height: Math.max(1, Math.min(image.height - y, Math.round(info.rect.height)))
   }
-  if (rect.width < 4 || rect.height < 4) {
+  if (rect.width < MIN_SLICE_SIZE || rect.height < MIN_SLICE_SIZE) {
     showToast(tr('studio.toastSliceTooSmall'))
     return
   }
   let dataUrl: string
   try {
-    dataUrl = cropImageDataToDataUrl(session.imageData, rect)
+    dataUrl = cropImageDataToDataUrl(image, rect, info.polygon ?? undefined)
   } catch (error) {
     showToast(
       error instanceof Error ? localizeError(error.message, lang) : tr('studio.toastProcessFail')
@@ -1145,6 +1510,7 @@ async function confirmSlice(): Promise<void> {
   const design = mapSliceRect(rect, session.mapping)
 
   if (session.mode === 'replace' && session.targetPartId) {
+    const label = sliceLabel.value as PartLabel
     if (!replacePartImage(pack, session.targetPartId, {
       dataUrl,
       width: design.width,
@@ -1153,6 +1519,7 @@ async function confirmSlice(): Promise<void> {
       closeSliceDialog()
       return
     }
+    relabelPart(pack, session.targetPartId, label)
     await refreshPartImages()
     closeSliceDialog()
     renderParts()
@@ -1194,6 +1561,18 @@ sliceDialog.addEventListener('click', (event) => {
 })
 sliceConfirm.addEventListener('click', () => void confirmSlice())
 
+sliceTools.addEventListener('click', (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-slice-tool]')
+  if (!button || !sliceSession) return
+  const tool = button.dataset.sliceTool as SliceTool
+  if (tool === sliceSession.tool) return
+  sliceSession.tool = tool
+  preferredSliceTool = tool
+  clearSliceSelection(sliceSession)
+  updateSliceToolUi()
+  updateSliceOverlay()
+})
+
 sliceSourceToggle.addEventListener('click', (event) => {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-slice-source]')
   if (!button || !sliceSession) return
@@ -1205,8 +1584,12 @@ sliceSourceToggle.addEventListener('click', (event) => {
 })
 
 sliceLabel.addEventListener('change', () => {
-  if (!sliceSession || sliceSession.mode !== 'add') return
-  rebuildBoneOptions(sliceBone, defaultBoneForLabel(sliceLabel.value as PartLabel))
+  const session = sliceSession
+  if (!session) return
+  if (session.mode === 'add') {
+    rebuildBoneOptions(sliceBone, defaultBoneForLabel(sliceLabel.value as PartLabel))
+  }
+  updateSliceFaceNote()
 })
 
 function renderPetList(): void {
@@ -1363,7 +1746,13 @@ function previewFrame(now: number): void {
   ctx.clearRect(0, 0, cssW, cssH)
   if (currentImages.size) {
     const time = (now - previewStart) / 1000
-    const pose = buildPose(currentPack.rig, 'idle', time, currentPack.rig.abstractLevel)
+    const pose = buildPose(
+      currentPack.rig,
+      'idle',
+      time,
+      currentPack.rig.abstractLevel,
+      currentPack.parts
+    )
     const scale = Math.min((cssW * 0.78) / 320, (cssH * 0.86) / 300)
     ctx.save()
     ctx.translate(cssW / 2, cssH * 0.95)
@@ -1449,11 +1838,47 @@ document.addEventListener('click', (event) => {
 })
 
 document.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape') return
   if (sliceSession) {
-    closeSliceDialog()
+    const target = event.target
+    const inFormControl =
+      target instanceof Element && Boolean(target.closest('input, select, textarea, button'))
+    if (event.key === 'Escape') {
+      const session = sliceSession
+      if (hasSliceSelection(session)) {
+        clearSliceSelection(session)
+        updateSliceOverlay()
+      } else {
+        closeSliceDialog()
+      }
+      event.preventDefault()
+      return
+    }
+    if (inFormControl) return
+    if (event.key === 'Enter') {
+      if (closePenPolygon()) event.preventDefault()
+      return
+    }
+    if (event.key === 'Backspace' || event.key === 'Delete') {
+      const session = sliceSession
+      if (session.tool === 'pen') {
+        if (session.penClosed) {
+          clearSliceSelection(session)
+        } else if (session.penPoints.length > 0) {
+          session.penPoints.pop()
+          session.penHover = null
+        }
+        updateSliceOverlay()
+        event.preventDefault()
+      } else if (hasSliceSelection(session)) {
+        clearSliceSelection(session)
+        updateSliceOverlay()
+        event.preventDefault()
+      }
+      return
+    }
     return
   }
+  if (event.key !== 'Escape') return
   if (!tutorialOverlay.classList.contains('hidden')) {
     closeTutorial()
     return

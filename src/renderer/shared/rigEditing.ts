@@ -106,6 +106,13 @@ export function renamePart(pack: PetPack, partId: string, name: string): void {
   else delete part.name
 }
 
+export function relabelPart(pack: PetPack, partId: string, label: PartLabel): boolean {
+  const part = pack.parts.find((item) => item.id === partId)
+  if (!part || part.label === label) return false
+  part.label = label
+  return true
+}
+
 export function replacePartImage(
   pack: PetPack,
   partId: string,
