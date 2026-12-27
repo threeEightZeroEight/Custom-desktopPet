@@ -56,14 +56,31 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - name: Upload to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          body: |
-            PetStitch 桌面宠物安装包。
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          ASSETS: ${{ matrix.files }}
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<'EOF'
+          PetStitch 桌面宠物安装包。
 
-            - Windows：`PetStitch-Setup-*.exe` 双击安装，`PetStitch-Portable-*.exe` 免安装
-            - macOS：Apple Silicon 选 `arm64`，Intel 选 `x64`，打开 dmg 后拖进「应用程序」
-            - Linux：下载 `.AppImage`，赋予可执行权限后运行
+          - Windows：`PetStitch-Setup-*.exe` 双击安装，`PetStitch-Portable-*.exe` 免安装
+          - macOS：Apple Silicon 选 `arm64`，Intel 选 `x64`，打开 dmg 后拖进「应用程序」
+          - Linux：下载 `.AppImage`，赋予可执行权限后运行
 
-            安装包未做代码签名，首次打开如遇系统提示，请参考仓库 README 的说明。
-          files: ${{ matrix.files }}
+          安装包未做代码签名，首次打开如遇系统提示，请参考仓库 README 的说明。
+          EOF
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "PetStitch $TAG" --notes-file release-notes.md || true
+          fi
+          for attempt in 1 2 3 4; do
+            if gh release upload "$TAG" $ASSETS --clobber; then
+              exit 0
+            fi
+            echo "Release upload failed (attempt $attempt), retrying in 15s..."
+            sleep 15
+          done
+          echo "Failed to upload release assets after 4 attempts" >&2
+          exit 1
