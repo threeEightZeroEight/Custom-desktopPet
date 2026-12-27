@@ -347,6 +347,11 @@ async function setPack(pack: PetPack): Promise<void> {
 
   if (pack.sourceImageDataUrl) sourcePreview.src = pack.sourceImageDataUrl
   else sourcePreview.removeAttribute('src')
+  const sourceBox = sourcePreview.parentElement
+  if (sourceBox) {
+    sourceBox.classList.toggle('empty', !pack.sourceImageDataUrl)
+    sourceBox.setAttribute('data-empty-text', tr('studio.sourceEmpty'))
+  }
   petName.value = pack.name
 
   renderParts()
