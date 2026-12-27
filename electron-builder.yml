@@ -1,0 +1,51 @@
+appId: com.petstitch.desktop
+productName: PetStitch
+copyright: Copyright (c) 2026 Custom Desktop Pet contributors
+directories:
+  output: release
+  buildResources: resources
+files:
+  - dist/**/*
+  - package.json
+  - resources/icon.png
+  - resources/trayTemplate.png
+  - resources/trayTemplate@2x.png
+extraResources:
+  - from: resources/models
+    to: models
+    filter:
+      - "*.onnx"
+  - from: resources/icon.png
+    to: icon.png
+  - from: resources/trayTemplate.png
+    to: trayTemplate.png
+  - from: resources/trayTemplate@2x.png
+    to: trayTemplate@2x.png
+asarUnpack:
+  - node_modules/onnxruntime-node/**/*
+  - node_modules/sharp/**/*
+  - node_modules/@img/**/*
+mac:
+  category: public.app-category.entertainment
+  identity: null
+  target:
+    - dmg
+    - zip
+  artifactName: ${productName}-${version}-mac-${arch}.${ext}
+win:
+  target:
+    - nsis
+    - portable
+nsis:
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  artifactName: ${productName}-Setup-${version}-win-${arch}.${ext}
+portable:
+  artifactName: ${productName}-Portable-${version}-win-${arch}.${ext}
+linux:
+  target:
+    - AppImage
+  category: Utility
+  artifactName: ${productName}-${version}-linux-${arch}.${ext}
