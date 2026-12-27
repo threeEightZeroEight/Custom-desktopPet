@@ -20,8 +20,20 @@ const uploadEmpty = el<HTMLDivElement>('upload-empty')
 const chooseBtn = el<HTMLButtonElement>('choose-btn')
 const working = el<HTMLDivElement>('working')
 const workingTitle = el<HTMLDivElement>('working-title')
-const studioGrid = el<HTMLElement>('studio-grid')
+const workbench = el<HTMLElement>('workbench')
+const previewArea = el<HTMLDivElement>('preview-area')
+const previewPanel = el<HTMLElement>('preview-panel')
+const previewClosed = el<HTMLElement>('preview-closed')
+const previewStage = el<HTMLDivElement>('preview-stage')
+const sourceWindow = el<HTMLElement>('source-window')
+const sourceHead = el<HTMLDivElement>('source-head')
+const viewMenuWrap = el<HTMLDivElement>('view-menu-wrap')
+const viewMenuBtn = el<HTMLButtonElement>('view-menu-btn')
+const viewMenu = el<HTMLDivElement>('view-menu')
+const reopenPreviewBtn = el<HTMLButtonElement>('reopen-preview-btn')
 const sourcePreview = el<HTMLImageElement>('source-preview')
+const partsPanel = el<HTMLElement>('parts-panel')
+const reportPanel = el<HTMLElement>('report-panel')
 const partsGrid = el<HTMLDivElement>('parts-grid')
 const partCount = el<HTMLSpanElement>('part-count')
 const previewCanvas = el<HTMLCanvasElement>('preview-canvas')
@@ -37,6 +49,15 @@ const petName = el<HTMLInputElement>('pet-name')
 const randomBtn = el<HTMLButtonElement>('random-btn')
 const saveBtn = el<HTMLButtonElement>('save-btn')
 const toast = el<HTMLDivElement>('toast')
+
+type PanelId = 'preview' | 'source' | 'parts' | 'report'
+
+const panelState: Record<PanelId, boolean> = {
+  preview: true,
+  source: true,
+  parts: true,
+  report: true
+}
 
 let currentPack: PetPack | null = null
 let currentImages = new Map<string, HTMLImageElement>()
@@ -57,13 +78,46 @@ function setWorking(text: string): void {
   workingTitle.textContent = text
 }
 
+function setViewMenuOpen(open: boolean): void {
+  viewMenu.classList.toggle('hidden', !open)
+  viewMenuBtn.setAttribute('aria-expanded', String(open))
+}
+
+function setPanelOpen(id: PanelId, open: boolean): void {
+  panelState[id] = open
+  if (id === 'preview') {
+    previewPanel.classList.toggle('hidden', !open)
+    previewClosed.classList.toggle('hidden', open)
+  } else if (id === 'source') {
+    sourceWindow.classList.toggle('hidden', !open)
+  } else if (id === 'parts') {
+    partsPanel.classList.toggle('hidden', !open)
+  } else {
+    reportPanel.classList.toggle('hidden', !open)
+  }
+
+  workbench.classList.toggle('no-report', !panelState.report)
+  workbench.classList.toggle('no-parts', !panelState.parts)
+
+  for (const item of viewMenu.querySelectorAll<HTMLButtonElement>('.menu-item')) {
+    item.setAttribute('aria-checked', String(panelState[item.dataset.panel as PanelId]))
+  }
+
+  if (id === 'preview' && open) {
+    previewStart = performance.now()
+    startPreviewLoop()
+  }
+}
+
 function showUploadState(): void {
   currentPack = null
   currentImages.clear()
   activeId = null
+  setViewMenuOpen(false)
   uploadCard.classList.remove('hidden')
-  studioGrid.classList.add('hidden')
+  workbench.classList.add('hidden')
   changeImageBtn.classList.add('hidden')
+  viewMenuWrap.classList.add('hidden')
   uploadEmpty.classList.remove('hidden')
   working.classList.add('hidden')
 }
@@ -233,8 +287,9 @@ async function setPack(pack: PetPack): Promise<void> {
   updateReport()
 
   uploadCard.classList.add('hidden')
-  studioGrid.classList.remove('hidden')
+  workbench.classList.remove('hidden')
   changeImageBtn.classList.remove('hidden')
+  viewMenuWrap.classList.remove('hidden')
   working.classList.add('hidden')
   previewStart = performance.now()
   startPreviewLoop()
@@ -246,20 +301,38 @@ function startPreviewLoop(): void {
 }
 
 function previewFrame(now: number): void {
-  if (!currentPack || studioGrid.classList.contains('hidden')) {
+  if (
+    !currentPack ||
+    workbench.classList.contains('hidden') ||
+    previewPanel.classList.contains('hidden')
+  ) {
     previewRaf = 0
     return
   }
+  const rect = previewStage.getBoundingClientRect()
+  const cssW = Math.max(1, Math.round(rect.width))
+  const cssH = Math.max(1, Math.round(rect.height))
+  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  const pixelW = Math.round(cssW * dpr)
+  const pixelH = Math.round(cssH * dpr)
+  if (previewCanvas.width !== pixelW || previewCanvas.height !== pixelH) {
+    previewCanvas.width = pixelW
+    previewCanvas.height = pixelH
+  }
   const ctx = previewCanvas.getContext('2d')
-  if (!ctx) return
-  ctx.setTransform(1, 0, 0, 1, 0, 0)
-  ctx.clearRect(0, 0, previewCanvas.width, previewCanvas.height)
+  if (!ctx) {
+    previewRaf = 0
+    return
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.clearRect(0, 0, cssW, cssH)
   if (currentImages.size) {
     const time = (now - previewStart) / 1000
     const pose = buildPose(currentPack.rig, 'idle', time, currentPack.rig.abstractLevel)
+    const scale = Math.min((cssW * 0.78) / 320, (cssH * 0.86) / 300)
     ctx.save()
-    ctx.translate(previewCanvas.width / 2, previewCanvas.height - 26)
-    ctx.scale(1.85, 1.85)
+    ctx.translate(cssW / 2, cssH * 0.95)
+    ctx.scale(scale, scale)
     drawRig(ctx, currentPack, currentImages, pose)
     ctx.restore()
   }
@@ -288,8 +361,9 @@ async function handleFile(file: File): Promise<void> {
 
   const previousPack = currentPack
   uploadCard.classList.remove('hidden')
-  studioGrid.classList.add('hidden')
+  workbench.classList.add('hidden')
   changeImageBtn.classList.add('hidden')
+  viewMenuWrap.classList.add('hidden')
   uploadEmpty.classList.add('hidden')
   working.classList.remove('hidden')
 
@@ -325,6 +399,108 @@ async function handleFile(file: File): Promise<void> {
     showToast(error instanceof Error ? error.message : '处理失败')
   }
 }
+
+/* ---------- 视图菜单与面板开关 ---------- */
+
+viewMenuBtn.addEventListener('click', (event) => {
+  event.stopPropagation()
+  setViewMenuOpen(viewMenu.classList.contains('hidden'))
+})
+
+document.addEventListener('click', (event) => {
+  if (!viewMenuWrap.contains(event.target as Node)) setViewMenuOpen(false)
+})
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') setViewMenuOpen(false)
+})
+
+viewMenu.addEventListener('click', (event) => {
+  const target = event.target as HTMLElement
+  const item = target.closest<HTMLButtonElement>('.menu-item')
+  if (!item) return
+  const id = item.dataset.panel as PanelId
+  setPanelOpen(id, !panelState[id])
+  setViewMenuOpen(false)
+})
+
+for (const button of document.querySelectorAll<HTMLButtonElement>('[data-close]')) {
+  button.addEventListener('click', () => {
+    setPanelOpen(button.dataset.close as PanelId, false)
+  })
+}
+
+reopenPreviewBtn.addEventListener('click', () => setPanelOpen('preview', true))
+
+/* ---------- 原图浮窗拖动 ---------- */
+
+let dragState: { pointerId: number; startX: number; startY: number; left: number; top: number } | null = null
+
+function clampSourceWindow(): void {
+  if (!sourceWindow.style.left) return
+  const area = previewArea.getBoundingClientRect()
+  const maxLeft = Math.max(0, area.width - sourceWindow.offsetWidth)
+  const maxTop = Math.max(0, area.height - sourceWindow.offsetHeight)
+  const left = Math.min(maxLeft, Math.max(0, Number.parseFloat(sourceWindow.style.left) || 0))
+  const top = Math.min(maxTop, Math.max(0, Number.parseFloat(sourceWindow.style.top) || 0))
+  sourceWindow.style.left = `${left}px`
+  sourceWindow.style.top = `${top}px`
+}
+
+function endSourceDrag(event: PointerEvent): void {
+  if (!dragState || event.pointerId !== dragState.pointerId) return
+  dragState = null
+  sourceWindow.classList.remove('dragging')
+  try {
+    sourceHead.releasePointerCapture(event.pointerId)
+  } catch {
+    // Ignore if capture was already released.
+  }
+}
+
+sourceHead.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0) return
+  if ((event.target as HTMLElement).closest('button')) return
+  const area = previewArea.getBoundingClientRect()
+  const rect = sourceWindow.getBoundingClientRect()
+  dragState = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    left: rect.left - area.left,
+    top: rect.top - area.top
+  }
+  sourceWindow.style.left = `${dragState.left}px`
+  sourceWindow.style.top = `${dragState.top}px`
+  sourceWindow.style.right = 'auto'
+  sourceWindow.classList.add('dragging')
+  sourceHead.setPointerCapture(event.pointerId)
+})
+
+sourceHead.addEventListener('pointermove', (event) => {
+  if (!dragState || event.pointerId !== dragState.pointerId) return
+  const area = previewArea.getBoundingClientRect()
+  const maxLeft = Math.max(0, area.width - sourceWindow.offsetWidth)
+  const maxTop = Math.max(0, area.height - sourceWindow.offsetHeight)
+  const left = Math.min(maxLeft, Math.max(0, dragState.left + event.clientX - dragState.startX))
+  const top = Math.min(maxTop, Math.max(0, dragState.top + event.clientY - dragState.startY))
+  sourceWindow.style.left = `${left}px`
+  sourceWindow.style.top = `${top}px`
+})
+
+sourceHead.addEventListener('pointerup', endSourceDrag)
+sourceHead.addEventListener('pointercancel', endSourceDrag)
+
+sourceHead.addEventListener('dblclick', (event) => {
+  if ((event.target as HTMLElement).closest('button')) return
+  sourceWindow.style.left = ''
+  sourceWindow.style.top = ''
+  sourceWindow.style.right = ''
+})
+
+new ResizeObserver(() => clampSourceWindow()).observe(previewArea)
+
+/* ---------- 上传、滑块、保存 ---------- */
 
 chooseBtn.addEventListener('click', () => fileInput.click())
 changeImageBtn.addEventListener('click', () => fileInput.click())

@@ -23,6 +23,33 @@
           </div>
         </div>
         <div class="top-actions">
+          <div id="view-menu-wrap" class="menubar hidden">
+            <button id="view-menu-btn" class="menu-btn" type="button" aria-haspopup="menu" aria-expanded="false">
+              视图 <span class="caret" aria-hidden="true"></span>
+            </button>
+            <div id="view-menu" class="view-menu hidden" role="menu" aria-label="视图">
+              <button class="menu-item" type="button" role="menuitemcheckbox" aria-checked="true" data-panel="preview">
+                <span class="menu-box" aria-hidden="true"></span>
+                <span class="menu-label">试衣镜</span>
+                <span class="menu-hint">主画布</span>
+              </button>
+              <button class="menu-item" type="button" role="menuitemcheckbox" aria-checked="true" data-panel="source">
+                <span class="menu-box" aria-hidden="true"></span>
+                <span class="menu-label">原图</span>
+                <span class="menu-hint">浮窗</span>
+              </button>
+              <button class="menu-item" type="button" role="menuitemcheckbox" aria-checked="true" data-panel="parts">
+                <span class="menu-box" aria-hidden="true"></span>
+                <span class="menu-label">拆件结果</span>
+                <span class="menu-hint">下边栏</span>
+              </button>
+              <button class="menu-item" type="button" role="menuitemcheckbox" aria-checked="true" data-panel="report">
+                <span class="menu-box" aria-hidden="true"></span>
+                <span class="menu-label">体检报告</span>
+                <span class="menu-hint">侧边栏</span>
+              </button>
+            </div>
+          </div>
           <span id="engine-badge" class="badge">本地模式</span>
           <button id="change-image-btn" class="btn ghost hidden" type="button">换一张图</button>
         </div>
@@ -69,43 +96,64 @@
             </div>
           </section>
 
-          <section id="studio-grid" class="studio-grid hidden">
-            <div class="panel source-panel">
-              <div class="panel-head">
-                <h3>原图</h3>
-                <span class="panel-sub">01 / source</span>
-              </div>
-              <div class="checker source-preview">
-                <img id="source-preview" alt="上传的原图" />
-              </div>
+          <section id="workbench" class="workbench hidden">
+            <div id="preview-area" class="preview-area">
+              <section id="preview-panel" class="panel preview-panel">
+                <div class="panel-head">
+                  <h3>试衣镜</h3>
+                  <div class="panel-tools">
+                    <span class="panel-sub">01 / live rig</span>
+                    <button class="panel-close" type="button" data-close="preview" title="关闭试衣镜" aria-label="关闭试衣镜">×</button>
+                  </div>
+                </div>
+                <div id="preview-stage" class="checker preview-stage">
+                  <canvas id="preview-canvas" width="640" height="660"></canvas>
+                </div>
+                <div class="preview-meta">
+                  <span id="preview-state" class="state-pill">idle</span>
+                  <span id="preview-note">拖动滑块，看它逐渐失控</span>
+                </div>
+              </section>
+
+              <section id="preview-closed" class="preview-closed hidden">
+                <div class="closed-mark" aria-hidden="true">×</div>
+                <div class="closed-title">试衣镜关掉了</div>
+                <p>宠物还活着，只是暂时看不见。可以从右上角「视图」菜单再叫回来。</p>
+                <button id="reopen-preview-btn" class="btn ghost" type="button">重新打开试衣镜</button>
+              </section>
+
+              <section id="source-window" class="panel source-window" aria-label="原图浮窗">
+                <div id="source-head" class="panel-head source-head" title="拖动移动，双击回到右上角">
+                  <h3>原图</h3>
+                  <div class="panel-tools">
+                    <span class="panel-sub">02 / source</span>
+                    <button class="panel-close" type="button" data-close="source" title="关闭原图" aria-label="关闭原图">×</button>
+                  </div>
+                </div>
+                <div class="checker source-preview">
+                  <img id="source-preview" alt="上传的原图" draggable="false" />
+                </div>
+              </section>
             </div>
 
-            <div class="panel parts-panel">
+            <section id="parts-panel" class="panel parts-panel">
               <div class="panel-head">
                 <h3>拆件结果</h3>
-                <span id="part-count" class="panel-sub">0 块</span>
+                <div class="panel-tools">
+                  <span id="part-count" class="panel-sub">0 块</span>
+                  <button class="panel-close" type="button" data-close="parts" title="关闭拆件结果" aria-label="关闭拆件结果">×</button>
+                </div>
               </div>
               <div id="parts-grid" class="parts-grid"></div>
-            </div>
+            </section>
 
-            <div class="panel preview-panel">
-              <div class="panel-head">
-                <h3>试衣镜</h3>
-                <span class="panel-sub">03 / live rig</span>
-              </div>
-              <div class="checker preview-stage">
-                <canvas id="preview-canvas" width="640" height="660"></canvas>
-              </div>
-              <div class="preview-meta">
-                <span id="preview-state" class="state-pill">idle</span>
-                <span id="preview-note">拖动滑块，看它逐渐失控</span>
-              </div>
-            </div>
-
-            <div class="panel report-panel">
+            <aside id="report-panel" class="panel report-panel">
               <div class="panel-head">
                 <h3>体检报告</h3>
-                <span id="fit-badge" class="fit-badge">--</span>
+                <div class="panel-tools">
+                  <span id="fit-badge" class="fit-badge">--</span>
+                  <button class="panel-close" type="button" data-close="report" title="关闭体检报告" aria-label="关闭体检报告">×</button>
+                </div>
               </div>
               <div class="fit-row">
                 <div class="fit-label">适配度</div>
@@ -132,7 +180,7 @@
                 <button id="random-btn" class="btn ghost" type="button">随机重组</button>
                 <button id="save-btn" class="btn primary" type="button">保存并召唤</button>
               </div>
-            </div>
+            </aside>
           </section>
         </main>
       </div>
