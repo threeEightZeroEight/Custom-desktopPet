@@ -13,6 +13,8 @@ export type PartLabel =
 export interface PetPart {
   id: string
   label: PartLabel
+  /** Optional user-given name; falls back to the localized label when empty. */
+  name?: string
   /** PNG data URL, cropped to this part's bounding box. */
   dataUrl: string
   /** Display width in rig units (the rig is normalized to about 300 units tall). */
@@ -40,6 +42,8 @@ export interface RigSlot {
   rotation?: number
   scaleX?: number
   scaleY?: number
+  flipX?: boolean
+  flipY?: boolean
   z: number
 }
 
@@ -59,6 +63,8 @@ export interface PetPack {
   name: string
   createdAt: string
   sourceImageDataUrl?: string
+  /** Downscaled cutout (transparent background) used for manual slicing. */
+  mattedImageDataUrl?: string
   parts: PetPart[]
   rig: PetRig
 }

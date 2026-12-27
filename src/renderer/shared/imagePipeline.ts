@@ -55,6 +55,89 @@ const PART_Z: Record<PartLabel, number> = {
   accessory: 60
 }
 
+export function defaultBoneForLabel(label: PartLabel): string {
+  return PART_BONE[label]
+}
+
+export interface SliceMapping {
+  /** Design units per source pixel. */
+  scale: number
+  /** Opaque bounding box of the source image, in source pixels. */
+  bbox: Rect
+}
+
+export interface DesignSlice {
+  x: number
+  y: number
+  width: number
+  height: number
+  centerX: number
+  centerY: number
+}
+
+/**
+ * Computes how source pixels map onto rig design units. Matches the mapping
+ * used when a pet pack is built from an image, so a manual slice lands where
+ * it was cut.
+ */
+export function computeSliceMapping(imageData: ImageData): SliceMapping {
+  const alpha = alphaMask(imageData)
+  const bbox =
+    bboxOf(alpha, imageData.width, imageData.height) ?? {
+      x: 0,
+      y: 0,
+      width: imageData.width,
+      height: imageData.height
+    }
+  const scale = Math.min(DESIGN_HEIGHT / bbox.height, DESIGN_WIDTH / bbox.width)
+  return { scale, bbox }
+}
+
+export function mapSliceRect(rect: Rect, mapping: SliceMapping): DesignSlice {
+  const { scale, bbox } = mapping
+  const originX = bbox.x + bbox.width / 2
+  const originY = bbox.y + bbox.height
+  return {
+    x: (rect.x - originX) * scale,
+    y: (rect.y - originY) * scale,
+    width: rect.width * scale,
+    height: rect.height * scale,
+    centerX: (rect.x + rect.width / 2 - originX) * scale,
+    centerY: (rect.y + rect.height / 2 - originY) * scale
+  }
+}
+
+export function imageDataToDataUrl(imageData: ImageData): string {
+  const canvas = document.createElement('canvas')
+  canvas.width = imageData.width
+  canvas.height = imageData.height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('无法创建画布')
+  ctx.putImageData(imageData, 0, 0)
+  return canvas.toDataURL('image/png')
+}
+
+/** Crops raw RGBA pixels (alpha included) from image data into a PNG data URL. */
+export function cropImageDataToDataUrl(imageData: ImageData, rect: Rect): string {
+  const x = Math.max(0, Math.min(imageData.width - 1, Math.round(rect.x)))
+  const y = Math.max(0, Math.min(imageData.height - 1, Math.round(rect.y)))
+  const width = Math.max(1, Math.min(imageData.width - x, Math.round(rect.width)))
+  const height = Math.max(1, Math.min(imageData.height - y, Math.round(rect.height)))
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('无法创建切图画布')
+  const out = ctx.createImageData(width, height)
+  for (let row = 0; row < height; row++) {
+    const sourceStart = ((y + row) * imageData.width + x) * 4
+    const targetStart = row * width * 4
+    out.data.set(imageData.data.subarray(sourceStart, sourceStart + width * 4), targetStart)
+  }
+  ctx.putImageData(out, 0, 0)
+  return canvas.toDataURL('image/png')
+}
+
 export function loadImageElement(dataUrl: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image()
@@ -716,6 +799,7 @@ export async function buildPetPackFromImage(
     name,
     createdAt: new Date().toISOString(),
     sourceImageDataUrl: sourceDataUrl,
+    mattedImageDataUrl: imageDataToDataUrl(processedData),
     parts,
     rig
   }

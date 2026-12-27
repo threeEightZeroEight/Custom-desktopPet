@@ -207,6 +207,15 @@
               <div class="panel-head">
                 <h3 data-i18n="studio.panelParts">拆件结果</h3>
                 <div class="panel-tools">
+                  <button
+                    id="slice-add-btn"
+                    class="panel-action"
+                    type="button"
+                    data-i18n-title="studio.manualSliceTitle"
+                    title="在去背图或原图上框选一块，切出新部位"
+                  >
+                    + <span data-i18n="studio.manualSlice">手动切图</span>
+                  </button>
                   <span id="part-count" class="panel-sub">0 块</span>
                   <button
                     class="panel-close"
@@ -220,6 +229,88 @@
                 </div>
               </div>
               <div id="parts-grid" class="parts-grid"></div>
+              <div id="part-editor" class="part-editor hidden">
+                <div class="part-editor-head">
+                  <img id="part-editor-thumb" class="part-editor-thumb" alt="" draggable="false" />
+                  <div class="part-editor-title">
+                    <span id="part-editor-kicker" class="part-editor-kicker">EDIT PART</span>
+                    <input
+                      id="part-editor-name"
+                      class="part-editor-name"
+                      type="text"
+                      maxlength="16"
+                      data-i18n-placeholder="studio.partNamePlaceholder"
+                      placeholder="留空则用默认名字"
+                    />
+                  </div>
+                  <select
+                    id="part-bone"
+                    class="studio-select part-editor-bone"
+                    data-i18n-title="studio.partBone"
+                    data-i18n-aria="studio.partBone"
+                    title="绑定骨骼"
+                    aria-label="绑定骨骼"
+                  ></select>
+                  <div class="flip-row">
+                    <span class="part-editor-tag" data-i18n="studio.partFlip">翻转</span>
+                    <button id="part-flip-x" class="chip-btn" type="button" aria-pressed="false" data-i18n="studio.partFlipX">水平</button>
+                    <button id="part-flip-y" class="chip-btn" type="button" aria-pressed="false" data-i18n="studio.partFlipY">垂直</button>
+                  </div>
+                  <button
+                    id="part-editor-close"
+                    class="panel-close"
+                    type="button"
+                    data-i18n-title="studio.partClose"
+                    data-i18n-aria="studio.partClose"
+                    title="完成编辑"
+                    aria-label="完成编辑"
+                  >×</button>
+                </div>
+                <div class="part-editor-grid">
+                  <div class="field compact">
+                    <div class="field-head">
+                      <label for="part-offset-x" data-i18n="studio.partOffsetX">水平偏移</label>
+                      <span id="part-offset-x-value">0</span>
+                    </div>
+                    <input id="part-offset-x" type="range" min="-200" max="200" step="1" value="0" />
+                  </div>
+                  <div class="field compact">
+                    <div class="field-head">
+                      <label for="part-offset-y" data-i18n="studio.partOffsetY">垂直偏移</label>
+                      <span id="part-offset-y-value">0</span>
+                    </div>
+                    <input id="part-offset-y" type="range" min="-200" max="200" step="1" value="0" />
+                  </div>
+                  <div class="field compact">
+                    <div class="field-head">
+                      <label for="part-rotation" data-i18n="studio.partRotation">旋转</label>
+                      <span id="part-rotation-value">0°</span>
+                    </div>
+                    <input id="part-rotation" type="range" min="-180" max="180" step="1" value="0" />
+                  </div>
+                  <div class="field compact">
+                    <div class="field-head">
+                      <label for="part-scale" data-i18n="studio.partScale">缩放</label>
+                      <span id="part-scale-value">100%</span>
+                    </div>
+                    <input id="part-scale" type="range" min="40" max="200" step="1" value="100" />
+                  </div>
+                </div>
+                <div class="part-editor-foot">
+                  <div class="part-order">
+                    <span id="part-layer-label" class="panel-sub">L1 / 1</span>
+                    <button class="chip-btn" type="button" data-move="back" data-i18n="studio.partMoveBack">置底</button>
+                    <button class="chip-btn" type="button" data-move="backward" data-i18n="studio.partMoveBackward">后移</button>
+                    <button class="chip-btn" type="button" data-move="forward" data-i18n="studio.partMoveForward">前移</button>
+                    <button class="chip-btn" type="button" data-move="front" data-i18n="studio.partMoveFront">置顶</button>
+                    <button id="part-reset-btn" class="chip-btn" type="button" data-i18n="studio.partResetTransform">重置变换</button>
+                  </div>
+                  <div class="part-editor-actions">
+                    <button id="part-slice-btn" class="chip-btn" type="button" data-i18n="studio.partSliceReplace">切图替换</button>
+                    <button id="part-delete-btn" class="chip-btn danger" type="button" data-i18n="studio.partDelete">删除部位</button>
+                  </div>
+                </div>
+              </div>
             </section>
 
             <aside id="report-panel" class="panel report-panel">
@@ -275,6 +366,60 @@
       </div>
 
       <div id="toast" class="toast hidden" role="status"></div>
+
+      <div
+        id="slice-dialog"
+        class="slice-overlay hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="slice-title"
+      >
+        <div class="slice-card">
+          <header class="slice-head">
+            <div>
+              <div class="slice-kicker">MANUAL SLICE</div>
+              <h2 id="slice-title">手动切图</h2>
+            </div>
+            <button
+              id="slice-close"
+              class="slice-close"
+              type="button"
+              data-i18n-aria="studio.sliceClose"
+              aria-label="关闭切图"
+            >×</button>
+          </header>
+          <div class="slice-toolbar">
+            <div id="slice-source-toggle" class="slice-sources">
+              <button class="chip-btn" type="button" data-slice-source="matted" data-i18n="studio.sliceSourceMatted">去背图</button>
+              <button class="chip-btn" type="button" data-slice-source="source" data-i18n="studio.sliceSourceOriginal">原图</button>
+            </div>
+            <span class="slice-hint" data-i18n="studio.sliceHint">在图上拖拽框选要切下的区域</span>
+            <span id="slice-readout" class="slice-readout">--</span>
+          </div>
+          <div class="slice-stage checker">
+            <div id="slice-loading" class="slice-loading" data-i18n="studio.sliceLoading">正在准备图片...</div>
+            <div id="slice-wrap" class="slice-wrap hidden">
+              <canvas id="slice-canvas"></canvas>
+              <div id="slice-box" class="slice-box hidden"></div>
+            </div>
+          </div>
+          <div class="slice-controls">
+            <div id="slice-label-field" class="field compact">
+              <label for="slice-label" data-i18n="studio.sliceLabel">部位</label>
+              <select id="slice-label" class="studio-select"></select>
+            </div>
+            <div id="slice-bone-field" class="field compact">
+              <label for="slice-bone" data-i18n="studio.sliceBone">骨骼</label>
+              <select id="slice-bone" class="studio-select"></select>
+            </div>
+            <span id="slice-replace-note" class="slice-note hidden"></span>
+            <div class="slice-actions">
+              <button id="slice-cancel" class="btn ghost" type="button" data-i18n="studio.sliceCancel">取消</button>
+              <button id="slice-confirm" class="btn primary" type="button" data-i18n="studio.sliceConfirmAdd" disabled>切下并加入</button>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <div
         id="tutorial"

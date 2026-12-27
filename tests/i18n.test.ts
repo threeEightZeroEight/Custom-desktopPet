@@ -2,9 +2,11 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  boneLabel,
   localizeError,
   localizeNote,
   localizePetName,
+  partDisplayName,
   partLabel,
   translate,
   type MessageKey
@@ -48,6 +50,12 @@ describe('i18n', () => {
     expect(partLabel('eyeL', 'zh')).toBe('左眼')
     expect(partLabel('eyeL', 'en')).toBe('Left eye')
     expect(partLabel('unknown', 'en')).toBe('unknown')
+    expect(boneLabel('armL', 'zh')).toBe('左臂')
+    expect(boneLabel('root', 'en')).toBe('Root')
+    expect(boneLabel('custom', 'en')).toBe('custom')
+    expect(partDisplayName({ label: 'head' }, 'en')).toBe('Head')
+    expect(partDisplayName({ label: 'head', name: ' 大脑袋 ' }, 'en')).toBe('大脑袋')
+    expect(partDisplayName({ label: 'head', name: '   ' }, 'zh')).toBe('头')
   })
 
   it('falls back to the key for missing messages', () => {

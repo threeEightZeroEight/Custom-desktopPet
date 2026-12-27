@@ -265,7 +265,10 @@ async function savePet(pack: PetPack): Promise<SavePetResult> {
     const id = safeId(pack.id)
     if (!pack.name || typeof pack.name !== 'string') throw new Error(mt('error.missingName'))
     if (!Array.isArray(pack.parts) || !pack.parts.length) throw new Error(mt('error.noParts'))
-    if (pack.sourceImageDataUrl && pack.sourceImageDataUrl.length > 30 * 1024 * 1024) {
+    if (
+      (pack.sourceImageDataUrl && pack.sourceImageDataUrl.length > 30 * 1024 * 1024) ||
+      (pack.mattedImageDataUrl && pack.mattedImageDataUrl.length > 30 * 1024 * 1024)
+    ) {
       throw new Error(mt('error.sourceTooBig'))
     }
     const clean: PetPack = {

@@ -67,14 +67,13 @@ export function drawRig(
     if (!image || !part) continue
     const boneMatrix = boneMatrices.get(slot.bone) ?? IDENTITY
     const p = pose.slots[slot.id] ?? {}
+    const sx = (slot.scaleX ?? 1) * (slot.flipX ? -1 : 1) * (p.sx ?? 1)
+    const sy = (slot.scaleY ?? 1) * (slot.flipY ? -1 : 1) * (p.sy ?? 1)
     const slotMatrix = multiply(
       boneMatrix,
       multiply(
         translation(slot.x + (p.dx ?? 0), slot.y + (p.dy ?? 0)),
-        multiply(
-          rotation((slot.rotation ?? 0) + (p.rot ?? 0)),
-          scaling((slot.scaleX ?? 1) * (p.sx ?? 1), (slot.scaleY ?? 1) * (p.sy ?? 1))
-        )
+        multiply(rotation((slot.rotation ?? 0) + (p.rot ?? 0)), scaling(sx, sy))
       )
     )
     ctx.save()

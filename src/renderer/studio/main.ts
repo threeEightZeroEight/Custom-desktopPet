@@ -1,15 +1,41 @@
-import type { Language, PetPack, PetSummary } from '../../shared/types'
+import type { Language, PartLabel, PetPack, PetPart, PetSummary, RigSlot } from '../../shared/types'
 import { MAX_UPLOAD_BYTES } from '../../shared/constants'
 import {
+  boneLabel,
   localizeError,
   localizeNote,
   localizePetName,
+  partDisplayName,
   partLabel,
   translate,
   type MessageKey
 } from '../../shared/i18n'
 import { buildPose } from '../shared/animation'
-import { buildPetPackFromImage, randomizePack } from '../shared/imagePipeline'
+import {
+  buildPetPackFromImage,
+  computeSliceMapping,
+  cropImageDataToDataUrl,
+  defaultBoneForLabel,
+  imageDataFromSource,
+  mapSliceRect,
+  randomizePack,
+  type Rect,
+  type SliceMapping
+} from '../shared/imagePipeline'
+import {
+  EDITABLE_PART_LABELS,
+  addPartFromSlice,
+  moveSlot,
+  normalizeSlotOrder,
+  orderedSlots,
+  removePart,
+  renamePart,
+  replacePartImage,
+  resetSlotTransform,
+  setSlotBone,
+  slotLayerIndex,
+  type SlotMove
+} from '../shared/rigEditing'
 import { drawRig, loadPartImages } from '../shared/rigRuntime'
 
 function el<T extends HTMLElement>(id: string): T {
@@ -44,6 +70,43 @@ const partsPanel = el<HTMLElement>('parts-panel')
 const reportPanel = el<HTMLElement>('report-panel')
 const partsGrid = el<HTMLDivElement>('parts-grid')
 const partCount = el<HTMLSpanElement>('part-count')
+const sliceAddBtn = el<HTMLButtonElement>('slice-add-btn')
+const partEditor = el<HTMLDivElement>('part-editor')
+const partEditorThumb = el<HTMLImageElement>('part-editor-thumb')
+const partEditorKicker = el<HTMLSpanElement>('part-editor-kicker')
+const partEditorName = el<HTMLInputElement>('part-editor-name')
+const partEditorClose = el<HTMLButtonElement>('part-editor-close')
+const partBone = el<HTMLSelectElement>('part-bone')
+const partOffsetX = el<HTMLInputElement>('part-offset-x')
+const partOffsetXValue = el<HTMLSpanElement>('part-offset-x-value')
+const partOffsetY = el<HTMLInputElement>('part-offset-y')
+const partOffsetYValue = el<HTMLSpanElement>('part-offset-y-value')
+const partRotation = el<HTMLInputElement>('part-rotation')
+const partRotationValue = el<HTMLSpanElement>('part-rotation-value')
+const partScale = el<HTMLInputElement>('part-scale')
+const partScaleValue = el<HTMLSpanElement>('part-scale-value')
+const partFlipX = el<HTMLButtonElement>('part-flip-x')
+const partFlipY = el<HTMLButtonElement>('part-flip-y')
+const partLayerLabel = el<HTMLSpanElement>('part-layer-label')
+const partResetBtn = el<HTMLButtonElement>('part-reset-btn')
+const partSliceBtn = el<HTMLButtonElement>('part-slice-btn')
+const partDeleteBtn = el<HTMLButtonElement>('part-delete-btn')
+const sliceDialog = el<HTMLDivElement>('slice-dialog')
+const sliceTitle = el<HTMLHeadingElement>('slice-title')
+const sliceClose = el<HTMLButtonElement>('slice-close')
+const sliceSourceToggle = el<HTMLDivElement>('slice-source-toggle')
+const sliceReadout = el<HTMLSpanElement>('slice-readout')
+const sliceLoading = el<HTMLDivElement>('slice-loading')
+const sliceWrap = el<HTMLDivElement>('slice-wrap')
+const sliceCanvas = el<HTMLCanvasElement>('slice-canvas')
+const sliceBox = el<HTMLDivElement>('slice-box')
+const sliceLabelField = el<HTMLDivElement>('slice-label-field')
+const sliceLabel = el<HTMLSelectElement>('slice-label')
+const sliceBoneField = el<HTMLDivElement>('slice-bone-field')
+const sliceBone = el<HTMLSelectElement>('slice-bone')
+const sliceReplaceNote = el<HTMLSpanElement>('slice-replace-note')
+const sliceCancel = el<HTMLButtonElement>('slice-cancel')
+const sliceConfirm = el<HTMLButtonElement>('slice-confirm')
 const previewCanvas = el<HTMLCanvasElement>('preview-canvas')
 const previewState = el<HTMLSpanElement>('preview-state')
 const previewNote = el<HTMLSpanElement>('preview-note')
@@ -75,12 +138,35 @@ let currentPack: PetPack | null = null
 let currentImages = new Map<string, HTMLImageElement>()
 let savedPets: PetSummary[] = []
 let activeId: string | null = null
+let selectedPartId: string | null = null
 let previewStart = performance.now()
 let previewRaf = 0
 let toastTimer: number | undefined
 let lang: Language = 'zh'
 let engineMode: 'onnx' | 'heuristic' | 'fallback' = 'fallback'
 let workingKey: MessageKey = 'studio.workingSplit'
+
+type SliceSourceKey = 'matted' | 'source'
+
+interface SliceSource {
+  key: SliceSourceKey
+  dataUrl: string
+}
+
+interface SliceSession {
+  mode: 'add' | 'replace'
+  targetPartId: string | null
+  sources: SliceSource[]
+  activeKey: SliceSourceKey
+  imageData: ImageData | null
+  mapping: SliceMapping | null
+  selection: Rect | null
+  scale: number
+  drag: { startX: number; startY: number } | null
+  token: number
+}
+
+let sliceSession: SliceSession | null = null
 
 function tr(key: MessageKey, vars?: Record<string, string | number>): string {
   return translate(lang, key, vars)
@@ -138,6 +224,7 @@ function applyLanguage(next: Language): void {
   updateReport()
   renderParts()
   renderPetList()
+  if (sliceSession) refreshSliceDialogTexts()
 }
 
 function setViewMenuOpen(open: boolean): void {
@@ -175,6 +262,8 @@ function showUploadState(): void {
   currentPack = null
   currentImages.clear()
   activeId = null
+  closeSliceDialog()
+  clearPartSelection()
   setViewMenuOpen(false)
   uploadCard.classList.remove('hidden')
   workbench.classList.add('hidden')
@@ -222,31 +311,583 @@ function updateReport(): void {
 
 function renderParts(): void {
   if (!currentPack) return
+  const pack = currentPack
+  const scrollLeft = partsGrid.scrollLeft
   partsGrid.innerHTML = ''
-  partCount.textContent = tr('studio.partCount', { n: currentPack.parts.length })
-  for (const part of currentPack.parts) {
+  partCount.textContent = tr('studio.partCount', { n: pack.parts.length })
+
+  const orderedParts: PetPart[] = []
+  for (const slot of orderedSlots(pack.rig)) {
+    const part = pack.parts.find((item) => item.id === slot.partId)
+    if (part && !orderedParts.includes(part)) orderedParts.push(part)
+  }
+  for (const part of pack.parts) {
+    if (!orderedParts.includes(part)) orderedParts.push(part)
+  }
+
+  orderedParts.forEach((part, index) => {
     const card = document.createElement('div')
-    card.className = 'part-card'
+    card.className = `part-card${part.id === selectedPartId ? ' selected' : ''}`
+    card.dataset.partId = part.id
+    card.role = 'button'
+    card.tabIndex = 0
+    card.title = tr('studio.editPartHint')
+
+    const layer = document.createElement('span')
+    layer.className = 'part-layer'
+    layer.textContent = `L${index + 1}`
 
     const imageWrap = document.createElement('div')
     imageWrap.className = 'part-image'
     const image = document.createElement('img')
     image.src = part.dataUrl
-    image.alt = partLabel(part.label, lang)
+    image.alt = partDisplayName(part, lang)
+    image.draggable = false
     imageWrap.appendChild(image)
 
     const label = document.createElement('div')
     label.className = 'part-label'
-    label.textContent = partLabel(part.label, lang)
+    label.textContent = partDisplayName(part, lang)
 
     const sub = document.createElement('div')
     sub.className = 'part-sub'
     sub.textContent = `${Math.round(part.width)} × ${Math.round(part.height)}`
 
-    card.append(imageWrap, label, sub)
+    card.append(layer, imageWrap, label, sub)
+    const activate = () => selectPart(part.id)
+    card.addEventListener('click', activate)
+    card.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault()
+        activate()
+      }
+    })
     partsGrid.appendChild(card)
+  })
+
+  partsGrid.scrollLeft = scrollLeft
+  if (selectedPartId) {
+    const selectedCard = partsGrid.querySelector<HTMLElement>(
+      `[data-part-id="${selectedPartId}"]`
+    )
+    if (selectedCard) {
+      const cardRect = selectedCard.getBoundingClientRect()
+      const gridRect = partsGrid.getBoundingClientRect()
+      if (cardRect.left < gridRect.left || cardRect.right > gridRect.right) {
+        partsGrid.scrollLeft +=
+          cardRect.left - gridRect.left - (gridRect.width - cardRect.width) / 2
+      }
+    }
+  }
+  syncEditor()
+}
+
+function partById(partId: string): PetPart | undefined {
+  return currentPack?.parts.find((part) => part.id === partId)
+}
+
+function slotForPart(partId: string): RigSlot | undefined {
+  return currentPack?.rig.slots.find((slot) => slot.partId === partId)
+}
+
+function clearPartSelection(): void {
+  selectedPartId = null
+  workbench.classList.remove('part-editing')
+  partEditor.classList.add('hidden')
+}
+
+function selectPart(partId: string): void {
+  if (!currentPack) return
+  if (!currentPack.parts.some((part) => part.id === partId)) return
+  selectedPartId = partId
+  workbench.classList.add('part-editing')
+  partEditor.classList.remove('hidden')
+  renderParts()
+}
+
+function deselectPart(): void {
+  clearPartSelection()
+  renderParts()
+}
+
+function setFlipState(button: HTMLButtonElement, on: boolean): void {
+  button.classList.toggle('active', on)
+  button.setAttribute('aria-pressed', String(on))
+}
+
+function rebuildBoneOptions(select: HTMLSelectElement, value: string): void {
+  if (!currentPack) return
+  select.innerHTML = ''
+  for (const bone of currentPack.rig.bones) {
+    const option = document.createElement('option')
+    option.value = bone.id
+    option.textContent = boneLabel(bone.id, lang)
+    select.appendChild(option)
+  }
+  if (currentPack.rig.bones.some((bone) => bone.id === value)) select.value = value
+  else select.value = currentPack.rig.bones[0]?.id ?? ''
+}
+
+function rebuildLabelOptions(select: HTMLSelectElement, value: string): void {
+  select.innerHTML = ''
+  for (const label of EDITABLE_PART_LABELS) {
+    const option = document.createElement('option')
+    option.value = label
+    option.textContent = partLabel(label, lang)
+    select.appendChild(option)
+  }
+  select.value = value
+}
+
+function syncEditor(): void {
+  const pack = currentPack
+  if (!pack || !selectedPartId) return
+  const part = partById(selectedPartId)
+  const slot = slotForPart(selectedPartId)
+  if (!part || !slot) {
+    deselectPart()
+    return
+  }
+  const displayName = partDisplayName(part, lang)
+  partEditorThumb.src = part.dataUrl
+  partEditorThumb.alt = displayName
+  partEditorKicker.textContent = tr('studio.editingPart', { name: partLabel(part.label, lang) })
+  partEditorName.placeholder = partLabel(part.label, lang)
+  if (document.activeElement !== partEditorName) partEditorName.value = part.name ?? ''
+
+  rebuildBoneOptions(partBone, slot.bone)
+  partOffsetX.value = String(Math.round(slot.x))
+  partOffsetXValue.textContent = String(Math.round(slot.x))
+  partOffsetY.value = String(Math.round(slot.y))
+  partOffsetYValue.textContent = String(Math.round(slot.y))
+  const degrees = Math.round(((slot.rotation ?? 0) * 180) / Math.PI)
+  partRotation.value = String(degrees)
+  partRotationValue.textContent = `${degrees}°`
+  const scalePercent = Math.round((slot.scaleX ?? 1) * 100)
+  partScale.value = String(scalePercent)
+  partScaleValue.textContent = `${scalePercent}%`
+  setFlipState(partFlipX, Boolean(slot.flipX))
+  setFlipState(partFlipY, Boolean(slot.flipY))
+  partLayerLabel.textContent = tr('studio.layerBadge', {
+    n: slotLayerIndex(pack.rig, slot.id),
+    total: pack.rig.slots.length
+  })
+}
+
+async function refreshPartImages(): Promise<void> {
+  if (!currentPack) return
+  currentImages = await loadPartImages(currentPack)
+}
+
+/* ---------- 部位编辑交互 ---------- */
+
+partEditorClose.addEventListener('click', () => deselectPart())
+
+partEditorName.addEventListener('input', () => {
+  if (!currentPack || !selectedPartId) return
+  renamePart(currentPack, selectedPartId, partEditorName.value)
+  const part = partById(selectedPartId)
+  if (!part) return
+  const labelNode = partsGrid.querySelector<HTMLElement>(
+    `[data-part-id="${selectedPartId}"] .part-label`
+  )
+  if (labelNode) labelNode.textContent = partDisplayName(part, lang)
+})
+
+partBone.addEventListener('change', () => {
+  if (!currentPack || !selectedPartId) return
+  const slot = slotForPart(selectedPartId)
+  if (!slot) return
+  setSlotBone(currentPack.rig, slot.id, partBone.value)
+  syncEditor()
+})
+
+partOffsetX.addEventListener('input', () => {
+  const slot = selectedPartId ? slotForPart(selectedPartId) : undefined
+  if (!slot) return
+  slot.x = Number(partOffsetX.value)
+  partOffsetXValue.textContent = String(Math.round(slot.x))
+})
+
+partOffsetY.addEventListener('input', () => {
+  const slot = selectedPartId ? slotForPart(selectedPartId) : undefined
+  if (!slot) return
+  slot.y = Number(partOffsetY.value)
+  partOffsetYValue.textContent = String(Math.round(slot.y))
+})
+
+partRotation.addEventListener('input', () => {
+  const slot = selectedPartId ? slotForPart(selectedPartId) : undefined
+  if (!slot) return
+  const degrees = Number(partRotation.value)
+  slot.rotation = (degrees * Math.PI) / 180
+  partRotationValue.textContent = `${Math.round(degrees)}°`
+})
+
+partScale.addEventListener('input', () => {
+  const slot = selectedPartId ? slotForPart(selectedPartId) : undefined
+  if (!slot) return
+  const value = Number(partScale.value) / 100
+  slot.scaleX = value
+  slot.scaleY = value
+  partScaleValue.textContent = `${Math.round(value * 100)}%`
+})
+
+partFlipX.addEventListener('click', () => {
+  const slot = selectedPartId ? slotForPart(selectedPartId) : undefined
+  if (!slot) return
+  slot.flipX = !slot.flipX
+  setFlipState(partFlipX, Boolean(slot.flipX))
+})
+
+partFlipY.addEventListener('click', () => {
+  const slot = selectedPartId ? slotForPart(selectedPartId) : undefined
+  if (!slot) return
+  slot.flipY = !slot.flipY
+  setFlipState(partFlipY, Boolean(slot.flipY))
+})
+
+partResetBtn.addEventListener('click', () => {
+  const slot = selectedPartId ? slotForPart(selectedPartId) : undefined
+  if (!slot) return
+  resetSlotTransform(slot)
+  syncEditor()
+})
+
+for (const button of partEditor.querySelectorAll<HTMLButtonElement>('[data-move]')) {
+  button.addEventListener('click', () => {
+    if (!currentPack || !selectedPartId) return
+    const slot = slotForPart(selectedPartId)
+    if (!slot) return
+    if (moveSlot(currentPack.rig, slot.id, button.dataset.move as SlotMove)) renderParts()
+  })
+}
+
+partSliceBtn.addEventListener('click', () => {
+  if (!selectedPartId) return
+  openSliceDialog('replace', selectedPartId)
+})
+
+partDeleteBtn.addEventListener('click', () => {
+  if (!currentPack || !selectedPartId) return
+  const part = partById(selectedPartId)
+  if (!part) return
+  if (currentPack.parts.length <= 1) {
+    showToast(tr('studio.toastLastPart'))
+    return
+  }
+  const confirmed = window.confirm(
+    tr('studio.confirmDeletePart', { name: partDisplayName(part, lang) })
+  )
+  if (!confirmed) return
+  if (!removePart(currentPack, selectedPartId)) {
+    showToast(tr('studio.toastLastPart'))
+    return
+  }
+  clearPartSelection()
+  void refreshPartImages().then(() => {
+    renderParts()
+    showToast(tr('studio.toastPartDeleted'))
+  })
+})
+
+/* ---------- 手动切图 ---------- */
+
+function updateSliceBox(): void {
+  const session = sliceSession
+  if (!session) return
+  const selection = session.selection
+  if (!selection || selection.width < 1 || selection.height < 1) {
+    sliceBox.classList.add('hidden')
+    sliceReadout.textContent = tr('studio.sliceEmpty')
+    sliceConfirm.disabled = true
+    return
+  }
+  sliceBox.classList.remove('hidden')
+  sliceBox.style.left = `${selection.x * session.scale}px`
+  sliceBox.style.top = `${selection.y * session.scale}px`
+  sliceBox.style.width = `${selection.width * session.scale}px`
+  sliceBox.style.height = `${selection.height * session.scale}px`
+  sliceReadout.textContent = tr('studio.sliceReadout', {
+    w: Math.round(selection.width),
+    h: Math.round(selection.height)
+  })
+  sliceConfirm.disabled = selection.width < 4 || selection.height < 4
+}
+
+function setSliceSourceButtons(): void {
+  const session = sliceSession
+  if (!session) return
+  sliceSourceToggle.classList.toggle('hidden', session.sources.length < 2)
+  for (const button of sliceSourceToggle.querySelectorAll<HTMLButtonElement>(
+    '[data-slice-source]'
+  )) {
+    const key = button.dataset.sliceSource as SliceSourceKey
+    const available = session.sources.some((source) => source.key === key)
+    button.classList.toggle('hidden', !available)
+    const active = key === session.activeKey
+    button.classList.toggle('active', active)
+    button.setAttribute('aria-pressed', String(active))
   }
 }
+
+function refreshSliceDialogTexts(): void {
+  const session = sliceSession
+  if (!session) return
+  const target = session.targetPartId ? partById(session.targetPartId) : undefined
+  const targetName = target ? partDisplayName(target, lang) : ''
+  sliceTitle.textContent =
+    session.mode === 'replace'
+      ? tr('studio.sliceTitleReplace', { name: targetName })
+      : tr('studio.sliceTitleAdd')
+  sliceReplaceNote.textContent =
+    session.mode === 'replace' ? tr('studio.sliceReplaceNote', { name: targetName }) : ''
+  sliceConfirm.textContent =
+    session.mode === 'replace' ? tr('studio.sliceConfirmReplace') : tr('studio.sliceConfirmAdd')
+  rebuildLabelOptions(sliceLabel, sliceLabel.value || target?.label || 'accessory')
+  rebuildBoneOptions(sliceBone, sliceBone.value)
+  updateSliceBox()
+}
+
+async function loadSliceSource(): Promise<void> {
+  const session = sliceSession
+  if (!session) return
+  const source = session.sources.find((item) => item.key === session.activeKey)
+  if (!source) return
+  const token = session.token
+  sliceWrap.classList.add('hidden')
+  sliceBox.classList.add('hidden')
+  sliceLoading.classList.remove('hidden')
+  sliceReadout.textContent = '--'
+  sliceConfirm.disabled = true
+  try {
+    const imageData = await imageDataFromSource(source.dataUrl, 768)
+    if (!sliceSession || sliceSession !== session || session.token !== token) return
+    session.imageData = imageData
+    session.mapping = computeSliceMapping(imageData)
+    session.selection = null
+    session.drag = null
+    sliceCanvas.width = imageData.width
+    sliceCanvas.height = imageData.height
+    const ctx = sliceCanvas.getContext('2d')
+    if (!ctx) throw new Error('无法创建画布')
+    ctx.putImageData(imageData, 0, 0)
+    const scale = Math.min(860 / imageData.width, 420 / imageData.height, 2)
+    session.scale = Math.max(0.05, scale)
+    const cssW = Math.max(1, Math.round(imageData.width * session.scale))
+    const cssH = Math.max(1, Math.round(imageData.height * session.scale))
+    sliceCanvas.style.width = `${cssW}px`
+    sliceCanvas.style.height = `${cssH}px`
+    sliceWrap.style.width = `${cssW}px`
+    sliceWrap.style.height = `${cssH}px`
+    setSliceSourceButtons()
+    sliceLoading.classList.add('hidden')
+    sliceWrap.classList.remove('hidden')
+    updateSliceBox()
+  } catch (error) {
+    if (!sliceSession || sliceSession !== session) return
+    closeSliceDialog()
+    showToast(
+      error instanceof Error ? localizeError(error.message, lang) : tr('studio.toastSliceLoadFail')
+    )
+  }
+}
+
+function openSliceDialog(mode: 'add' | 'replace', targetPartId?: string): void {
+  const pack = currentPack
+  if (!pack) return
+  const sources: SliceSource[] = []
+  if (pack.mattedImageDataUrl) sources.push({ key: 'matted', dataUrl: pack.mattedImageDataUrl })
+  if (pack.sourceImageDataUrl) sources.push({ key: 'source', dataUrl: pack.sourceImageDataUrl })
+  if (!sources.length) {
+    showToast(tr('studio.toastNoSource'))
+    return
+  }
+  setViewMenuOpen(false)
+  const target = targetPartId ? partById(targetPartId) : undefined
+  sliceSession = {
+    mode,
+    targetPartId: target?.id ?? null,
+    sources,
+    activeKey: sources[0].key,
+    imageData: null,
+    mapping: null,
+    selection: null,
+    scale: 1,
+    drag: null,
+    token: (sliceSession?.token ?? 0) + 1
+  }
+  sliceLabelField.classList.toggle('hidden', mode === 'replace')
+  sliceBoneField.classList.toggle('hidden', mode === 'replace')
+  sliceReplaceNote.classList.toggle('hidden', mode !== 'replace')
+  const defaultLabel = target?.label ?? 'accessory'
+  rebuildLabelOptions(sliceLabel, defaultLabel)
+  rebuildBoneOptions(sliceBone, defaultBoneForLabel(defaultLabel))
+  sliceBox.classList.add('hidden')
+  sliceWrap.classList.add('hidden')
+  sliceLoading.classList.remove('hidden')
+  refreshSliceDialogTexts()
+  sliceDialog.classList.remove('hidden')
+  sliceClose.focus()
+  void loadSliceSource()
+}
+
+function closeSliceDialog(): void {
+  sliceSession = null
+  sliceDialog.classList.add('hidden')
+  sliceWrap.classList.add('hidden')
+  sliceBox.classList.add('hidden')
+}
+
+function slicePointFromEvent(event: PointerEvent): { x: number; y: number } {
+  const session = sliceSession
+  if (!session?.imageData) return { x: 0, y: 0 }
+  const rect = sliceCanvas.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 }
+  const x = ((event.clientX - rect.left) / rect.width) * session.imageData.width
+  const y = ((event.clientY - rect.top) / rect.height) * session.imageData.height
+  return {
+    x: Math.max(0, Math.min(session.imageData.width, x)),
+    y: Math.max(0, Math.min(session.imageData.height, y))
+  }
+}
+
+sliceWrap.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0 || !sliceSession?.imageData) return
+  const point = slicePointFromEvent(event)
+  sliceSession.drag = { startX: point.x, startY: point.y }
+  sliceSession.selection = { x: point.x, y: point.y, width: 0, height: 0 }
+  sliceWrap.setPointerCapture(event.pointerId)
+  updateSliceBox()
+  event.preventDefault()
+})
+
+sliceWrap.addEventListener('pointermove', (event) => {
+  const session = sliceSession
+  if (!session?.drag) return
+  const point = slicePointFromEvent(event)
+  session.selection = {
+    x: Math.min(session.drag.startX, point.x),
+    y: Math.min(session.drag.startY, point.y),
+    width: Math.abs(point.x - session.drag.startX),
+    height: Math.abs(point.y - session.drag.startY)
+  }
+  updateSliceBox()
+})
+
+function endSliceDrag(event: PointerEvent): void {
+  const session = sliceSession
+  if (!session?.drag) return
+  session.drag = null
+  try {
+    sliceWrap.releasePointerCapture(event.pointerId)
+  } catch {
+    // Ignore if capture was already released.
+  }
+  if (session.selection && (session.selection.width < 4 || session.selection.height < 4)) {
+    session.selection = null
+  }
+  updateSliceBox()
+}
+
+sliceWrap.addEventListener('pointerup', endSliceDrag)
+sliceWrap.addEventListener('pointercancel', endSliceDrag)
+
+async function confirmSlice(): Promise<void> {
+  const session = sliceSession
+  const pack = currentPack
+  if (!session || !pack || !session.imageData || !session.mapping) return
+  const selection = session.selection
+  if (!selection || selection.width < 4 || selection.height < 4) {
+    showToast(tr('studio.toastSliceEmpty'))
+    return
+  }
+  const x = Math.max(0, Math.min(session.imageData.width - 1, Math.round(selection.x)))
+  const y = Math.max(0, Math.min(session.imageData.height - 1, Math.round(selection.y)))
+  const rect: Rect = {
+    x,
+    y,
+    width: Math.max(1, Math.min(session.imageData.width - x, Math.round(selection.width))),
+    height: Math.max(1, Math.min(session.imageData.height - y, Math.round(selection.height)))
+  }
+  if (rect.width < 4 || rect.height < 4) {
+    showToast(tr('studio.toastSliceTooSmall'))
+    return
+  }
+  let dataUrl: string
+  try {
+    dataUrl = cropImageDataToDataUrl(session.imageData, rect)
+  } catch (error) {
+    showToast(
+      error instanceof Error ? localizeError(error.message, lang) : tr('studio.toastProcessFail')
+    )
+    return
+  }
+  const design = mapSliceRect(rect, session.mapping)
+
+  if (session.mode === 'replace' && session.targetPartId) {
+    if (!replacePartImage(pack, session.targetPartId, {
+      dataUrl,
+      width: design.width,
+      height: design.height
+    })) {
+      closeSliceDialog()
+      return
+    }
+    await refreshPartImages()
+    closeSliceDialog()
+    renderParts()
+    showToast(tr('studio.toastSliceReplaced'))
+    return
+  }
+
+  const label = sliceLabel.value as PartLabel
+  let bone = sliceBone.value
+  if (!pack.rig.bones.some((item) => item.id === bone)) bone = pack.rig.bones[0]?.id ?? 'root'
+  const seed = `${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`
+  const { part } = addPartFromSlice(pack, {
+    label,
+    bone,
+    dataUrl,
+    width: design.width,
+    height: design.height,
+    centerX: design.centerX,
+    centerY: design.centerY,
+    idSeed: seed
+  })
+  normalizeSlotOrder(pack.rig)
+  await refreshPartImages()
+  closeSliceDialog()
+  selectedPartId = part.id
+  workbench.classList.add('part-editing')
+  partEditor.classList.remove('hidden')
+  renderParts()
+  showToast(tr('studio.toastSliceAdded', { name: partDisplayName(part, lang) }))
+}
+
+sliceAddBtn.addEventListener('click', () => openSliceDialog('add'))
+
+sliceClose.addEventListener('click', () => closeSliceDialog())
+sliceCancel.addEventListener('click', () => closeSliceDialog())
+sliceDialog.addEventListener('click', (event) => {
+  if (event.target === sliceDialog) closeSliceDialog()
+})
+sliceConfirm.addEventListener('click', () => void confirmSlice())
+
+sliceSourceToggle.addEventListener('click', (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-slice-source]')
+  if (!button || !sliceSession) return
+  const key = button.dataset.sliceSource as SliceSourceKey
+  if (key === sliceSession.activeKey) return
+  if (!sliceSession.sources.some((source) => source.key === key)) return
+  sliceSession.activeKey = key
+  void loadSliceSource()
+})
+
+sliceLabel.addEventListener('change', () => {
+  if (!sliceSession || sliceSession.mode !== 'add') return
+  rebuildBoneOptions(sliceBone, defaultBoneForLabel(sliceLabel.value as PartLabel))
+})
 
 function renderPetList(): void {
   petCount.textContent = String(savedPets.length)
@@ -341,6 +982,8 @@ async function deleteSavedPet(summary: PetSummary): Promise<void> {
 }
 
 async function setPack(pack: PetPack): Promise<void> {
+  closeSliceDialog()
+  clearPartSelection()
   currentPack = pack
   currentImages = await loadPartImages(pack)
   activeId = pack.id
@@ -486,6 +1129,10 @@ document.addEventListener('click', (event) => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return
+  if (sliceSession) {
+    closeSliceDialog()
+    return
+  }
   if (!tutorialOverlay.classList.contains('hidden')) {
     closeTutorial()
     return

@@ -36,6 +36,52 @@ const zh = {
   'studio.sourceEmpty': '内置示例宠物没有原图',
   'studio.panelParts': '拆件结果',
   'studio.panelPartsClose': '关闭拆件结果',
+  'studio.manualSlice': '手动切图',
+  'studio.manualSliceTitle': '在去背图或原图上框选一块，切出新部位',
+  'studio.editPartHint': '点击编辑这个部位',
+  'studio.editingPart': '编辑部位 · {name}',
+  'studio.partNamePlaceholder': '留空则用默认名字',
+  'studio.partBone': '绑定骨骼',
+  'studio.partOffsetX': '水平偏移',
+  'studio.partOffsetY': '垂直偏移',
+  'studio.partRotation': '旋转',
+  'studio.partScale': '缩放',
+  'studio.partFlip': '翻转',
+  'studio.partFlipX': '水平',
+  'studio.partFlipY': '垂直',
+  'studio.partResetTransform': '重置变换',
+  'studio.partMoveBack': '置底',
+  'studio.partMoveBackward': '后移',
+  'studio.partMoveForward': '前移',
+  'studio.partMoveFront': '置顶',
+  'studio.partSliceReplace': '切图替换',
+  'studio.partDelete': '删除部位',
+  'studio.partClose': '完成编辑',
+  'studio.layerBadge': '层级 {n} / {total}',
+  'studio.confirmDeletePart': '确定删除部位「{name}」吗？',
+  'studio.toastLastPart': '至少得留一块，不然宠物就没了',
+  'studio.toastNoSource': '这只宠物没有原图，没法手动切图',
+  'studio.toastPartDeleted': '已删除部位',
+  'studio.toastSliceAdded': '已切下「{name}」',
+  'studio.toastSliceReplaced': '已替换部位图片',
+  'studio.toastSliceEmpty': '先在图上框选一块区域',
+  'studio.toastSliceTooSmall': '选区太小了，至少 4×4 像素',
+  'studio.toastSliceLoadFail': '切图加载失败',
+  'studio.sliceTitleAdd': '手动切图',
+  'studio.sliceTitleReplace': '手动切图替换「{name}」',
+  'studio.sliceHint': '在图上拖拽框选要切下的区域',
+  'studio.sliceReadout': '{w} × {h} px',
+  'studio.sliceEmpty': '还没框选',
+  'studio.sliceSourceMatted': '去背图',
+  'studio.sliceSourceOriginal': '原图',
+  'studio.sliceLabel': '部位',
+  'studio.sliceBone': '骨骼',
+  'studio.sliceConfirmAdd': '切下并加入',
+  'studio.sliceConfirmReplace': '切下并替换',
+  'studio.sliceCancel': '取消',
+  'studio.sliceClose': '关闭切图',
+  'studio.sliceLoading': '正在准备图片...',
+  'studio.sliceReplaceNote': '替换「{name}」的图片，位置、骨骼和层级保持不变',
   'studio.panelReport': '体检报告',
   'studio.panelReportClose': '关闭体检报告',
   'studio.fitLabel': '适配度',
@@ -87,7 +133,7 @@ const zh = {
     '支持 PNG / JPG / WebP，单张不超过 10MB。去背、拆件、绑骨全部在本机完成，图片不会上传。',
   'tutorial.s2.title': '拆件与绑骨',
   'tutorial.s2.body':
-    '系统会自动识别头、躯干和四肢并绑到骨骼上。拖「抽象度」滑块，看它从正常逐渐失控。',
+    '系统会自动识别头、躯干和四肢并绑到骨骼上。点拆件结果里的任意部位，可以改名、换骨骼、调偏移旋转缩放和层级；也可以手动切图替换或新增部位。拖「抽象度」滑块，看它从正常逐渐失控。',
   'tutorial.s3.title': '保存并召唤',
   'tutorial.s3.body':
     '起个名字，点「保存并召唤」，宠物就会出现在桌面上。左侧边栏可以切换或删除多只宠物。',
@@ -273,6 +319,52 @@ const en: Record<MessageKey, string> = {
   'studio.sourceEmpty': 'The built-in sample has no source image',
   'studio.panelParts': 'Parts',
   'studio.panelPartsClose': 'Close parts',
+  'studio.manualSlice': 'Manual slice',
+  'studio.manualSliceTitle': 'Drag a box on the cutout or original image to cut a new part',
+  'studio.editPartHint': 'Click to edit this part',
+  'studio.editingPart': 'Editing · {name}',
+  'studio.partNamePlaceholder': 'Leave empty for default name',
+  'studio.partBone': 'Bone',
+  'studio.partOffsetX': 'Offset X',
+  'studio.partOffsetY': 'Offset Y',
+  'studio.partRotation': 'Rotation',
+  'studio.partScale': 'Scale',
+  'studio.partFlip': 'Flip',
+  'studio.partFlipX': 'H',
+  'studio.partFlipY': 'V',
+  'studio.partResetTransform': 'Reset',
+  'studio.partMoveBack': 'Back',
+  'studio.partMoveBackward': 'Backward',
+  'studio.partMoveForward': 'Forward',
+  'studio.partMoveFront': 'Front',
+  'studio.partSliceReplace': 'Slice replace',
+  'studio.partDelete': 'Delete part',
+  'studio.partClose': 'Done editing',
+  'studio.layerBadge': 'Layer {n} / {total}',
+  'studio.confirmDeletePart': 'Delete part "{name}"?',
+  'studio.toastLastPart': 'Keep at least one part, or there is no pet left',
+  'studio.toastNoSource': 'This pet has no source image to slice',
+  'studio.toastPartDeleted': 'Part deleted',
+  'studio.toastSliceAdded': 'Sliced "{name}"',
+  'studio.toastSliceReplaced': 'Part image replaced',
+  'studio.toastSliceEmpty': 'Drag a box on the image first',
+  'studio.toastSliceTooSmall': 'Selection is too small - at least 4x4 px',
+  'studio.toastSliceLoadFail': 'Failed to load the slice image',
+  'studio.sliceTitleAdd': 'Manual slice',
+  'studio.sliceTitleReplace': 'Slice to replace "{name}"',
+  'studio.sliceHint': 'Drag on the image to select a region',
+  'studio.sliceReadout': '{w} × {h} px',
+  'studio.sliceEmpty': 'No selection yet',
+  'studio.sliceSourceMatted': 'Cutout',
+  'studio.sliceSourceOriginal': 'Original',
+  'studio.sliceLabel': 'Part',
+  'studio.sliceBone': 'Bone',
+  'studio.sliceConfirmAdd': 'Slice & add',
+  'studio.sliceConfirmReplace': 'Slice & replace',
+  'studio.sliceCancel': 'Cancel',
+  'studio.sliceClose': 'Close slice dialog',
+  'studio.sliceLoading': 'Preparing image...',
+  'studio.sliceReplaceNote': 'Replaces the image of "{name}"; position, bone and layer stay the same',
   'studio.panelReport': 'Fit Report',
   'studio.panelReportClose': 'Close report',
   'studio.fitLabel': 'Fit score',
@@ -326,7 +418,7 @@ const en: Record<MessageKey, string> = {
     'PNG, JPG or WebP up to 10 MB. Cutout, part split and rigging all run on this device - nothing is uploaded.',
   'tutorial.s2.title': 'Split and rig',
   'tutorial.s2.body':
-    'The app detects head, torso and limbs and binds them to a rig. Drag the Abstractness slider to watch it go from normal to unhinged.',
+    'The app detects head, torso and limbs and binds them to a rig. Click any part in the Parts dock to rename it, change its bone, tweak offset, rotation, scale and layer order - or slice a replacement or an extra part by hand. Drag the Abstractness slider to watch it go from normal to unhinged.',
   'tutorial.s3.title': 'Save and summon',
   'tutorial.s3.body':
     'Give it a name and hit Save & summon. The pet appears on your desktop; switch or delete pets from the left sidebar.',
@@ -517,6 +609,7 @@ const ERROR_EN: Record<string, string> = {
   '主体太小了，至少需要 24×24 像素': 'Subject is too small - at least 24x24 px is required',
   '拆件失败：没有找到可用的身体部件': 'Part split failed: no usable body parts found',
   '无法创建拆件画布': 'Could not create the part canvas',
+  '无法创建切图画布': 'Could not create the slice canvas',
   '无法创建默认宠物画布': 'Could not create the default pet canvas',
   '读取图片失败': 'Failed to read the image'
 }
@@ -572,4 +665,38 @@ export function localizePetName(name: string, lang: Language): string {
 export function partLabel(label: PartLabel | string, lang: Language): string {
   const table = PART_LABELS_I18N[lang] as Record<string, string>
   return table[label] ?? label
+}
+
+/** Display name of a part: the user-given name when present, otherwise its label. */
+export function partDisplayName(
+  part: { name?: string; label: PartLabel | string },
+  lang: Language
+): string {
+  const custom = part.name?.trim()
+  return custom || partLabel(part.label, lang)
+}
+
+const BONE_LABELS_I18N: Record<Language, Record<string, string>> = {
+  zh: {
+    root: '根',
+    torso: '躯干',
+    head: '头',
+    armL: '左臂',
+    armR: '右臂',
+    legL: '左腿',
+    legR: '右腿'
+  },
+  en: {
+    root: 'Root',
+    torso: 'Torso',
+    head: 'Head',
+    armL: 'Left arm',
+    armR: 'Right arm',
+    legL: 'Left leg',
+    legR: 'Right leg'
+  }
+}
+
+export function boneLabel(id: string, lang: Language): string {
+  return BONE_LABELS_I18N[lang][id] ?? id
 }
