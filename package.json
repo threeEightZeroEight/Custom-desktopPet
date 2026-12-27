@@ -1,6 +1,6 @@
 {
   "name": "custom-desktop-pet",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "private": true,
   "description": "PetStitch - a local-first desktop pet that tears your images apart and rigs them into abstract animations.",
   "license": "MIT",
