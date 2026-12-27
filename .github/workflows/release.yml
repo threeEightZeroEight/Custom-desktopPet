@@ -55,6 +55,16 @@ jobs:
         run: npx electron-builder --${{ matrix.platform }} --${{ matrix.arch }} --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: Verify macOS code signature
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP=$(find release -maxdepth 2 -type d -name "PetStitch.app" | head -n 1)
+          test -n "$APP"
+          echo "Verifying $APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv "$APP" 2>&1 | grep -E "Identifier=|Signature=|Sealed Resources"
       - name: Upload to GitHub Release
         shell: bash
         env:
@@ -70,7 +80,7 @@ jobs:
           - macOS：Apple Silicon 选 `arm64`，Intel 选 `x64`，打开 dmg 后拖进「应用程序」
           - Linux：下载 `.AppImage`，赋予可执行权限后运行
 
-          安装包未做代码签名，首次打开如遇系统提示，请参考仓库 README 的说明。
+          macOS 安装包已做本地 ad-hoc 签名（未经过 Apple 公证）。首次打开如提示「无法验证开发者」，请到「系统设置 → 隐私与安全性」点击「仍要打开」；如提示「已损坏」，请在终端执行 `xattr -cr /Applications/PetStitch.app` 后重试。Windows 如遇 SmartScreen，请选择「更多信息 → 仍要运行」。详见仓库 README。
           EOF
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "PetStitch $TAG" --notes-file release-notes.md || true

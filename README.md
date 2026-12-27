@@ -130,7 +130,15 @@ PetStitch 是一个纯本地运行的跨平台桌面宠物应用。上传一张�
 | macOS（Intel） | `PetStitch-*-mac-x64.dmg` | 同上 |
 | Linux | `PetStitch-*-linux-x86_64.AppImage` | 赋予可执行权限后运行 |
 
-> 当前安装包未进行代码签名。macOS 首次打开如提示「无法验证开发者」，请在「应用程序」中右键 PetStitch 并选择「打开」；Windows 如出现 SmartScreen 提示，请选择「更多信息 → 仍要运行」。
+> 当前安装包没有 Apple Developer ID 签名和公证：macOS 版本只做了本地 ad-hoc 签名，Windows 版本也未做商业代码签名。
+>
+> **macOS 首次打开**：把 PetStitch 拖入「应用程序」后，双击若提示「无法验证开发者」或「Apple 无法检查其是否包含恶意软件」，请打开「系统设置 → 隐私与安全性」，在「安全性」一栏点击「仍要打开」，再输入密码确认一次即可。若系统提示「PetStitch 已损坏，无法打开」（0.1.4 及更早版本会出现），可在终端执行以下命令后重试，或直接下载 0.1.5 及之后的版本：
+>
+> ```bash
+> xattr -cr /Applications/PetStitch.app
+> ```
+>
+> **Windows**：如出现 SmartScreen 提示，请选择「更多信息 → 仍要运行」。
 
 ### 从源码运行
 

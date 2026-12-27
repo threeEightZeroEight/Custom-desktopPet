@@ -27,7 +27,12 @@ asarUnpack:
   - node_modules/@img/**/*
 mac:
   category: public.app-category.entertainment
-  identity: null
+  # Ad-hoc sign the bundle so Gatekeeper sees a valid signature instead of a
+  # broken one (which macOS reports as "damaged"). Replace with a Developer ID
+  # identity and notarization if a signing certificate becomes available.
+  identity: "-"
+  hardenedRuntime: false
+  gatekeeperAssess: false
   target:
     - dmg
     - zip
