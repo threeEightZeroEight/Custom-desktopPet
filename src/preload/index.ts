@@ -51,6 +51,16 @@ const api: PetApi = {
     const listener = (_event: Electron.IpcRendererEvent, command: PetCommand) => callback(command)
     ipcRenderer.on(IPC.petCommand, listener)
     return () => ipcRenderer.removeListener(IPC.petCommand, listener)
+  },
+  onSettingsChanged: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, settings: PetSettings) => callback(settings)
+    ipcRenderer.on(IPC.petSettingsChanged, listener)
+    return () => ipcRenderer.removeListener(IPC.petSettingsChanged, listener)
+  },
+  onOpenTutorial: (callback) => {
+    const listener = () => callback()
+    ipcRenderer.on(IPC.studioTutorial, listener)
+    return () => ipcRenderer.removeListener(IPC.studioTutorial, listener)
   }
 }
 

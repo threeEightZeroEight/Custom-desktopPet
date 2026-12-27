@@ -19,50 +19,77 @@
           </div>
           <div>
             <div class="brand-name">PetStitch</div>
-            <div class="brand-sub">拼好宠 <span class="brand-tag">TEAR IT APART / STITCH IT UP</span></div>
+            <div class="brand-sub">
+              <span data-i18n="app.brandSub">拼好宠</span>
+              <span class="brand-tag">TEAR IT APART / STITCH IT UP</span>
+            </div>
           </div>
         </div>
         <div class="top-actions">
+          <button id="tutorial-btn" class="menu-btn" type="button" data-i18n="studio.tutorial">教程</button>
+          <button
+            id="lang-btn"
+            class="menu-btn lang-btn"
+            type="button"
+            data-i18n-title="studio.langSwitchTitle"
+            title="切换语言"
+          >
+            EN
+          </button>
           <div id="view-menu-wrap" class="menubar hidden">
-            <button id="view-menu-btn" class="menu-btn" type="button" aria-haspopup="menu" aria-expanded="false">
-              视图 <span class="caret" aria-hidden="true"></span>
+            <button
+              id="view-menu-btn"
+              class="menu-btn"
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded="false"
+            >
+              <span data-i18n="studio.view">视图</span> <span class="caret" aria-hidden="true"></span>
             </button>
-            <div id="view-menu" class="view-menu hidden" role="menu" aria-label="视图">
+            <div
+              id="view-menu"
+              class="view-menu hidden"
+              role="menu"
+              data-i18n-aria="studio.viewAria"
+              aria-label="视图"
+            >
               <button class="menu-item" type="button" role="menuitemcheckbox" aria-checked="true" data-panel="preview">
                 <span class="menu-box" aria-hidden="true"></span>
-                <span class="menu-label">试衣镜</span>
-                <span class="menu-hint">主画布</span>
+                <span class="menu-label" data-i18n="studio.panelPreview">试衣镜</span>
+                <span class="menu-hint" data-i18n="studio.hintMain">主画布</span>
               </button>
               <button class="menu-item" type="button" role="menuitemcheckbox" aria-checked="true" data-panel="source">
                 <span class="menu-box" aria-hidden="true"></span>
-                <span class="menu-label">原图</span>
-                <span class="menu-hint">浮窗</span>
+                <span class="menu-label" data-i18n="studio.panelSource">原图</span>
+                <span class="menu-hint" data-i18n="studio.hintFloat">浮窗</span>
               </button>
               <button class="menu-item" type="button" role="menuitemcheckbox" aria-checked="true" data-panel="parts">
                 <span class="menu-box" aria-hidden="true"></span>
-                <span class="menu-label">拆件结果</span>
-                <span class="menu-hint">下边栏</span>
+                <span class="menu-label" data-i18n="studio.panelParts">拆件结果</span>
+                <span class="menu-hint" data-i18n="studio.hintBottom">下边栏</span>
               </button>
               <button class="menu-item" type="button" role="menuitemcheckbox" aria-checked="true" data-panel="report">
                 <span class="menu-box" aria-hidden="true"></span>
-                <span class="menu-label">体检报告</span>
-                <span class="menu-hint">侧边栏</span>
+                <span class="menu-label" data-i18n="studio.panelReport">体检报告</span>
+                <span class="menu-hint" data-i18n="studio.hintSide">侧边栏</span>
               </button>
             </div>
           </div>
-          <span id="engine-badge" class="badge">本地模式</span>
-          <button id="change-image-btn" class="btn ghost hidden" type="button">换一张图</button>
+          <span id="engine-badge" class="badge" data-i18n="studio.engineLocal">本地模式</span>
+          <button id="change-image-btn" class="btn ghost hidden" type="button" data-i18n="studio.changeImage">
+            换一张图
+          </button>
         </div>
       </header>
 
       <div class="layout">
         <aside class="sidebar">
           <div class="sidebar-head">
-            <h2>我的宠物</h2>
+            <h2 data-i18n="studio.myPets">我的宠物</h2>
             <span id="pet-count" class="count">0</span>
           </div>
           <div id="pet-list" class="pet-list"></div>
-          <div class="sidebar-note">
+          <div class="sidebar-note" data-i18n="studio.sidebarNote">
             所有处理都在本机完成，图片不会上传。投喂文件只会复制到宠物窝，不会动原文件，可随时撤销。
           </div>
         </aside>
@@ -72,26 +99,26 @@
             <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp" hidden />
             <div id="upload-empty" class="upload-empty">
               <div class="upload-kicker">LOCAL-FIRST · NO CLOUD</div>
-              <h1>丢一张图进来，<br />剩下的交给缝合。</h1>
+              <h1 data-i18n-html="studio.uploadTitleHtml">丢一张图进来，<br />剩下的交给缝合。</h1>
               <svg class="scribble" viewBox="0 0 360 24" aria-hidden="true">
                 <path d="M4 14 C70 4 130 20 190 10 S310 6 356 12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
                 <path d="M20 20 C90 12 160 24 230 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".7" />
               </svg>
-              <p>
+              <p data-i18n="studio.uploadDesc">
                 PNG / JPG / WebP，单张不超过 10MB。自动去背、拆件、绑骨，然后看着它抽象地动起来。
               </p>
-              <button id="choose-btn" class="btn primary large" type="button">选择图片</button>
+              <button id="choose-btn" class="btn primary large" type="button" data-i18n="studio.chooseImage">选择图片</button>
               <div class="upload-tips">
-                <span>本地 ONNX 去背</span>
-                <span>自动拆件</span>
-                <span>失败即风格</span>
+                <span data-i18n="studio.tipCutout">本地 ONNX 去背</span>
+                <span data-i18n="studio.tipSplit">自动拆件</span>
+                <span data-i18n="studio.tipStyle">失败即风格</span>
               </div>
             </div>
             <div id="working" class="working hidden">
               <div class="spinner" aria-hidden="true"></div>
               <div>
-                <div id="working-title" class="working-title">正在拆件...</div>
-                <div class="working-sub">全程本地计算，图片不会离开这台电脑</div>
+                <div id="working-title" class="working-title" data-i18n="studio.workingSplit">正在拆件...</div>
+                <div class="working-sub" data-i18n="studio.workingSub">全程本地计算，图片不会离开这台电脑</div>
               </div>
             </div>
           </section>
@@ -100,10 +127,18 @@
             <div id="preview-area" class="preview-area">
               <section id="preview-panel" class="panel preview-panel">
                 <div class="panel-head">
-                  <h3>试衣镜</h3>
+                  <h3 data-i18n="studio.panelPreview">试衣镜</h3>
                   <div class="panel-tools">
                     <span class="panel-sub">01 / live rig</span>
-                    <button class="panel-close" type="button" data-close="preview" title="关闭试衣镜" aria-label="关闭试衣镜">×</button>
+                    <button
+                      class="panel-close"
+                      type="button"
+                      data-close="preview"
+                      data-i18n-title="studio.panelPreviewClose"
+                      data-i18n-aria="studio.panelPreviewClose"
+                      title="关闭试衣镜"
+                      aria-label="关闭试衣镜"
+                    >×</button>
                   </div>
                 </div>
                 <div id="preview-stage" class="checker preview-stage">
@@ -111,37 +146,67 @@
                 </div>
                 <div class="preview-meta">
                   <span id="preview-state" class="state-pill">idle</span>
-                  <span id="preview-note">拖动滑块，看它逐渐失控</span>
+                  <span id="preview-note" data-i18n="studio.previewNoteDefault">拖动滑块，看它逐渐失控</span>
                 </div>
               </section>
 
               <section id="preview-closed" class="preview-closed hidden">
                 <div class="closed-mark" aria-hidden="true">×</div>
-                <div class="closed-title">试衣镜关掉了</div>
-                <p>宠物还活着，只是暂时看不见。可以从右上角「视图」菜单再叫回来。</p>
-                <button id="reopen-preview-btn" class="btn ghost" type="button">重新打开试衣镜</button>
+                <div class="closed-title" data-i18n="studio.previewClosedTitle">试衣镜关掉了</div>
+                <p data-i18n="studio.previewClosedBody">
+                  宠物还活着，只是暂时看不见。可以从右上角「视图」菜单再叫回来。
+                </p>
+                <button id="reopen-preview-btn" class="btn ghost" type="button" data-i18n="studio.previewReopen">
+                  重新打开试衣镜
+                </button>
               </section>
 
-              <section id="source-window" class="panel source-window" aria-label="原图浮窗">
-                <div id="source-head" class="panel-head source-head" title="拖动移动，双击回到右上角">
-                  <h3>原图</h3>
+              <section
+                id="source-window"
+                class="panel source-window"
+                data-i18n-aria="studio.panelSource"
+                aria-label="原图浮窗"
+              >
+                <div
+                  id="source-head"
+                  class="panel-head source-head"
+                  data-i18n-title="studio.sourceDragHint"
+                  title="拖动移动，双击回到右上角"
+                >
+                  <h3 data-i18n="studio.panelSource">原图</h3>
                   <div class="panel-tools">
                     <span class="panel-sub">02 / source</span>
-                    <button class="panel-close" type="button" data-close="source" title="关闭原图" aria-label="关闭原图">×</button>
+                    <button
+                      class="panel-close"
+                      type="button"
+                      data-close="source"
+                      data-i18n-title="studio.panelSourceClose"
+                      data-i18n-aria="studio.panelSourceClose"
+                      title="关闭原图"
+                      aria-label="关闭原图"
+                    >×</button>
                   </div>
                 </div>
                 <div class="checker source-preview">
-                  <img id="source-preview" alt="上传的原图" draggable="false" />
+                  <img id="source-preview" data-i18n-alt="studio.sourceAlt" alt="上传的原图" draggable="false" />
                 </div>
               </section>
             </div>
 
             <section id="parts-panel" class="panel parts-panel">
               <div class="panel-head">
-                <h3>拆件结果</h3>
+                <h3 data-i18n="studio.panelParts">拆件结果</h3>
                 <div class="panel-tools">
                   <span id="part-count" class="panel-sub">0 块</span>
-                  <button class="panel-close" type="button" data-close="parts" title="关闭拆件结果" aria-label="关闭拆件结果">×</button>
+                  <button
+                    class="panel-close"
+                    type="button"
+                    data-close="parts"
+                    data-i18n-title="studio.panelPartsClose"
+                    data-i18n-aria="studio.panelPartsClose"
+                    title="关闭拆件结果"
+                    aria-label="关闭拆件结果"
+                  >×</button>
                 </div>
               </div>
               <div id="parts-grid" class="parts-grid"></div>
@@ -149,14 +214,22 @@
 
             <aside id="report-panel" class="panel report-panel">
               <div class="panel-head">
-                <h3>体检报告</h3>
+                <h3 data-i18n="studio.panelReport">体检报告</h3>
                 <div class="panel-tools">
                   <span id="fit-badge" class="fit-badge">--</span>
-                  <button class="panel-close" type="button" data-close="report" title="关闭体检报告" aria-label="关闭体检报告">×</button>
+                  <button
+                    class="panel-close"
+                    type="button"
+                    data-close="report"
+                    data-i18n-title="studio.panelReportClose"
+                    data-i18n-aria="studio.panelReportClose"
+                    title="关闭体检报告"
+                    aria-label="关闭体检报告"
+                  >×</button>
                 </div>
               </div>
               <div class="fit-row">
-                <div class="fit-label">适配度</div>
+                <div class="fit-label" data-i18n="studio.fitLabel">适配度</div>
                 <div class="fit-value"><span id="fit-score">0</span><small>%</small></div>
               </div>
               <div class="fit-bar"><div id="fit-bar-fill" class="fit-bar-fill"></div></div>
@@ -164,21 +237,27 @@
 
               <div class="field">
                 <div class="field-head">
-                  <label for="abstract-slider">抽象度</label>
+                  <label for="abstract-slider" data-i18n="studio.abstract">抽象度</label>
                   <span id="abstract-value">0%</span>
                 </div>
                 <input id="abstract-slider" type="range" min="0" max="100" value="0" />
-                <div class="field-hint">0 = 尽力正常，100 = 彻底放生</div>
+                <div class="field-hint" data-i18n="studio.abstractHint">0 = 尽力正常，100 = 彻底放生</div>
               </div>
 
               <div class="field">
-                <label for="pet-name">宠物名字</label>
-                <input id="pet-name" type="text" maxlength="24" placeholder="给它起个名字" />
+                <label for="pet-name" data-i18n="studio.petName">宠物名字</label>
+                <input
+                  id="pet-name"
+                  type="text"
+                  maxlength="24"
+                  data-i18n-placeholder="studio.petNamePlaceholder"
+                  placeholder="给它起个名字"
+                />
               </div>
 
               <div class="report-actions">
-                <button id="random-btn" class="btn ghost" type="button">随机重组</button>
-                <button id="save-btn" class="btn primary" type="button">保存并召唤</button>
+                <button id="random-btn" class="btn ghost" type="button" data-i18n="studio.randomBtn">随机重组</button>
+                <button id="save-btn" class="btn primary" type="button" data-i18n="studio.saveBtn">保存并召唤</button>
               </div>
             </aside>
           </section>
@@ -186,6 +265,85 @@
       </div>
 
       <div id="toast" class="toast hidden" role="status"></div>
+
+      <div
+        id="tutorial"
+        class="tutorial-overlay hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="tutorial-title"
+      >
+        <div class="tutorial-card">
+          <header class="tutorial-head">
+            <div>
+              <div class="tutorial-kicker">PETSTITCH · FIELD GUIDE</div>
+              <h2 id="tutorial-title" data-i18n="tutorial.title">使用教程</h2>
+            </div>
+            <button
+              id="tutorial-close"
+              class="tutorial-close"
+              type="button"
+              data-i18n-aria="tutorial.close"
+              aria-label="关闭教程"
+            >×</button>
+          </header>
+          <p class="tutorial-lead" data-i18n="tutorial.lead">一分钟上手，剩下的交给抽象。</p>
+          <div class="tutorial-grid">
+            <article class="tutorial-step">
+              <span class="tutorial-num">01</span>
+              <h3 data-i18n="tutorial.s1.title">丢一张图进来</h3>
+              <p data-i18n="tutorial.s1.body">
+                支持 PNG / JPG / WebP，单张不超过 10MB。去背、拆件、绑骨全部在本机完成，图片不会上传。
+              </p>
+            </article>
+            <article class="tutorial-step">
+              <span class="tutorial-num">02</span>
+              <h3 data-i18n="tutorial.s2.title">拆件与绑骨</h3>
+              <p data-i18n="tutorial.s2.body">
+                系统会自动识别头、躯干和四肢并绑到骨骼上。拖「抽象度」滑块，看它从正常逐渐失控。
+              </p>
+            </article>
+            <article class="tutorial-step">
+              <span class="tutorial-num">03</span>
+              <h3 data-i18n="tutorial.s3.title">保存并召唤</h3>
+              <p data-i18n="tutorial.s3.body">
+                起个名字，点「保存并召唤」，宠物就会出现在桌面上。左侧边栏可以切换或删除多只宠物。
+              </p>
+            </article>
+            <article class="tutorial-step">
+              <span class="tutorial-num">04</span>
+              <h3 data-i18n="tutorial.s4.title">和桌宠互动</h3>
+              <p data-i18n="tutorial.s4.body">
+                单击逗它、拖动拎起来、把文件拖到它身上投喂、双击打开工坊、右键打开宠物菜单。
+              </p>
+            </article>
+            <article class="tutorial-step">
+              <span class="tutorial-num">05</span>
+              <h3 data-i18n="tutorial.s5.title">右键宠物菜单</h3>
+              <p data-i18n="tutorial.s5.body">
+                让它表演动作、调整行为与性格、大小和透明度、切换语言，还能让它偷走你的光标。
+              </p>
+            </article>
+            <article class="tutorial-step">
+              <span class="tutorial-num">06</span>
+              <h3 data-i18n="tutorial.s6.title">内置小游戏</h3>
+              <p data-i18n="tutorial.s6.body">
+                接住文件、猜拳、逗宠棒都在右键菜单的「小游戏」里。游戏中随时点右上角「退出」或按 Esc 结束。
+              </p>
+            </article>
+            <article class="tutorial-step tutorial-step-wide">
+              <span class="tutorial-num">07</span>
+              <h3 data-i18n="tutorial.s7.title">隐私与文件</h3>
+              <p data-i18n="tutorial.s7.body">
+                投喂只会把文件复制到「宠物窝」，不会移动或删除原文件。右键菜单可以撤销上一次投喂，也可以直接打开宠物窝。
+              </p>
+            </article>
+          </div>
+          <footer class="tutorial-foot" data-i18n="tutorial.foot">
+            随时点顶栏的「教程」重新打开这份指南。
+          </footer>
+        </div>
+      </div>
     </div>
     <script type="module" src="./studio/main.ts"></script>
   </body>

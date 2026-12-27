@@ -1,5 +1,13 @@
-import type { PetPack, PetSummary } from '../../shared/types'
-import { MAX_UPLOAD_BYTES, PART_LABELS } from '../../shared/constants'
+import type { Language, PetPack, PetSummary } from '../../shared/types'
+import { MAX_UPLOAD_BYTES } from '../../shared/constants'
+import {
+  localizeError,
+  localizeNote,
+  localizePetName,
+  partLabel,
+  translate,
+  type MessageKey
+} from '../../shared/i18n'
 import { buildPose } from '../shared/animation'
 import { buildPetPackFromImage, randomizePack } from '../shared/imagePipeline'
 import { drawRig, loadPartImages } from '../shared/rigRuntime'
@@ -49,6 +57,10 @@ const petName = el<HTMLInputElement>('pet-name')
 const randomBtn = el<HTMLButtonElement>('random-btn')
 const saveBtn = el<HTMLButtonElement>('save-btn')
 const toast = el<HTMLDivElement>('toast')
+const tutorialBtn = el<HTMLButtonElement>('tutorial-btn')
+const langBtn = el<HTMLButtonElement>('lang-btn')
+const tutorialOverlay = el<HTMLDivElement>('tutorial')
+const tutorialClose = el<HTMLButtonElement>('tutorial-close')
 
 type PanelId = 'preview' | 'source' | 'parts' | 'report'
 
@@ -66,6 +78,13 @@ let activeId: string | null = null
 let previewStart = performance.now()
 let previewRaf = 0
 let toastTimer: number | undefined
+let lang: Language = 'zh'
+let engineMode: 'onnx' | 'heuristic' | 'fallback' = 'fallback'
+let workingKey: MessageKey = 'studio.workingSplit'
+
+function tr(key: MessageKey, vars?: Record<string, string | number>): string {
+  return translate(lang, key, vars)
+}
 
 function showToast(text: string): void {
   toast.textContent = text
@@ -74,8 +93,51 @@ function showToast(text: string): void {
   toastTimer = window.setTimeout(() => toast.classList.add('hidden'), 2800)
 }
 
-function setWorking(text: string): void {
-  workingTitle.textContent = text
+function setWorkingKey(key: MessageKey): void {
+  workingKey = key
+  workingTitle.textContent = tr(key)
+}
+
+function refreshEngineBadge(): void {
+  engineBadge.textContent =
+    engineMode === 'onnx'
+      ? tr('studio.engineOnnx')
+      : engineMode === 'heuristic'
+        ? tr('studio.engineHeuristic')
+        : tr('studio.engineFallback')
+}
+
+function applyStaticI18n(): void {
+  for (const node of document.querySelectorAll<HTMLElement>('[data-i18n]')) {
+    node.textContent = tr(node.dataset.i18n as MessageKey)
+  }
+  for (const node of document.querySelectorAll<HTMLElement>('[data-i18n-html]')) {
+    node.innerHTML = tr(node.dataset.i18nHtml as MessageKey)
+  }
+  for (const node of document.querySelectorAll<HTMLElement>('[data-i18n-title]')) {
+    node.title = tr(node.dataset.i18nTitle as MessageKey)
+  }
+  for (const node of document.querySelectorAll<HTMLElement>('[data-i18n-aria]')) {
+    node.setAttribute('aria-label', tr(node.dataset.i18nAria as MessageKey))
+  }
+  for (const node of document.querySelectorAll<HTMLElement>('[data-i18n-alt]')) {
+    node.setAttribute('alt', tr(node.dataset.i18nAlt as MessageKey))
+  }
+  for (const node of document.querySelectorAll<HTMLInputElement>('[data-i18n-placeholder]')) {
+    node.placeholder = tr(node.dataset.i18nPlaceholder as MessageKey)
+  }
+}
+
+function applyLanguage(next: Language): void {
+  lang = next
+  document.documentElement.lang = next === 'zh' ? 'zh-CN' : 'en'
+  langBtn.textContent = next === 'zh' ? 'EN' : '中文'
+  applyStaticI18n()
+  refreshEngineBadge()
+  workingTitle.textContent = tr(workingKey)
+  updateReport()
+  renderParts()
+  renderPetList()
 }
 
 function setViewMenuOpen(open: boolean): void {
@@ -137,12 +199,12 @@ function updateReport(): void {
   fitBarFill.className = `fit-bar-fill ${level === 'high' ? '' : level}`
   fitBadge.className = `fit-badge ${level === 'high' ? '' : level}`
   fitBadge.textContent =
-    level === 'high' ? '适配良好' : level === 'mid' ? '勉强能缝' : '抽象预警'
+    level === 'high' ? tr('studio.fitGood') : level === 'mid' ? tr('studio.fitMid') : tr('studio.fitLow')
 
   notesList.innerHTML = ''
   for (const note of currentPack.rig.notes.slice(0, 6)) {
     const item = document.createElement('li')
-    item.textContent = note
+    item.textContent = localizeNote(note, lang)
     notesList.appendChild(item)
   }
 
@@ -152,16 +214,16 @@ function updateReport(): void {
   previewState.textContent = abstract >= 70 ? 'abstract' : 'idle'
   previewNote.textContent =
     abstract >= 70
-      ? '已放生，建议直接截图留证'
+      ? tr('studio.noteFeral')
       : abstract >= 30
-        ? '开始有点不对劲了'
-        : '拖动滑块，看它逐渐失控'
+        ? tr('studio.noteOff')
+        : tr('studio.noteDefault')
 }
 
 function renderParts(): void {
   if (!currentPack) return
   partsGrid.innerHTML = ''
-  partCount.textContent = `${currentPack.parts.length} 块`
+  partCount.textContent = tr('studio.partCount', { n: currentPack.parts.length })
   for (const part of currentPack.parts) {
     const card = document.createElement('div')
     card.className = 'part-card'
@@ -170,12 +232,12 @@ function renderParts(): void {
     imageWrap.className = 'part-image'
     const image = document.createElement('img')
     image.src = part.dataUrl
-    image.alt = PART_LABELS[part.label] ?? part.label
+    image.alt = partLabel(part.label, lang)
     imageWrap.appendChild(image)
 
     const label = document.createElement('div')
     label.className = 'part-label'
-    label.textContent = PART_LABELS[part.label] ?? part.label
+    label.textContent = partLabel(part.label, lang)
 
     const sub = document.createElement('div')
     sub.className = 'part-sub'
@@ -192,7 +254,7 @@ function renderPetList(): void {
   if (!savedPets.length) {
     const empty = document.createElement('div')
     empty.className = 'pet-empty'
-    empty.textContent = '还没有保存的宠物。上传一张图，拆开它，然后保存到桌面。'
+    empty.textContent = tr('studio.petEmpty')
     petList.appendChild(empty)
     return
   }
@@ -204,23 +266,27 @@ function renderPetList(): void {
 
     const thumb = document.createElement('div')
     thumb.className = 'pet-thumb'
-    thumb.textContent = (summary.name || '宠').slice(0, 1)
+    const displayName = localizePetName(summary.name, lang)
+    thumb.textContent = (displayName || tr('studio.petThumbFallback')).slice(0, 1)
 
     const meta = document.createElement('div')
     meta.className = 'pet-meta'
     const name = document.createElement('div')
     name.className = 'pet-name'
-    name.textContent = summary.name
+    name.textContent = displayName
     const sub = document.createElement('div')
     sub.className = 'pet-sub'
-    sub.textContent = `适配 ${Math.round(summary.fitScore)}% · ${summary.partCount} 块`
+    sub.textContent = tr('studio.petSub', {
+      score: Math.round(summary.fitScore),
+      n: summary.partCount
+    })
     meta.append(name, sub)
 
     const remove = document.createElement('button')
     remove.className = 'pet-delete'
     remove.type = 'button'
-    remove.title = '删除这只宠物'
-    remove.setAttribute('aria-label', `删除 ${summary.name}`)
+    remove.title = tr('studio.deleteTitle')
+    remove.setAttribute('aria-label', tr('studio.deleteAria', { name: displayName }))
     remove.textContent = '×'
     remove.addEventListener('click', async (event) => {
       event.stopPropagation()
@@ -230,14 +296,14 @@ function renderPetList(): void {
     const activate = async () => {
       const result = await window.petApi.activatePet(summary.id)
       if (!result.ok) {
-        showToast(result.error ?? '切换失败')
+        showToast(result.error ?? tr('studio.toastSwitchFail'))
         return
       }
       const pack = await window.petApi.getActivePet()
       if (pack) await setPack(pack)
       activeId = summary.id
       await refreshPetList()
-      showToast('已召唤到桌面')
+      showToast(tr('studio.toastSummoned'))
     }
 
     item.addEventListener('click', () => void activate())
@@ -258,11 +324,11 @@ async function refreshPetList(): Promise<void> {
 }
 
 async function deleteSavedPet(summary: PetSummary): Promise<void> {
-  const confirmed = window.confirm(`确定删除「${summary.name}」吗？这只会删除应用里的宠物，不会动你的原图。`)
+  const confirmed = window.confirm(tr('studio.confirmDelete', { name: localizePetName(summary.name, lang) }))
   if (!confirmed) return
   const result = await window.petApi.deletePet(summary.id)
   if (!result.ok) {
-    showToast(result.error ?? '删除失败')
+    showToast(result.error ?? tr('studio.toastDeleteFail'))
     return
   }
   if (currentPack?.id === summary.id) {
@@ -271,7 +337,7 @@ async function deleteSavedPet(summary: PetSummary): Promise<void> {
     else showUploadState()
   }
   await refreshPetList()
-  showToast('已删除')
+  showToast(tr('studio.toastDeleted'))
 }
 
 async function setPack(pack: PetPack): Promise<void> {
@@ -343,7 +409,7 @@ function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result))
-    reader.onerror = () => reject(new Error('读取图片失败'))
+    reader.onerror = () => reject(new Error(tr('studio.toastReadFail')))
     reader.readAsDataURL(file)
   })
 }
@@ -351,11 +417,11 @@ function readFileAsDataUrl(file: File): Promise<string> {
 async function handleFile(file: File): Promise<void> {
   const allowed = ['image/png', 'image/jpeg', 'image/webp']
   if (!allowed.includes(file.type)) {
-    showToast('只支持 PNG / JPG / WebP')
+    showToast(tr('studio.toastBadType'))
     return
   }
   if (file.size > MAX_UPLOAD_BYTES) {
-    showToast('图片超过 10MB，换一张小一点的')
+    showToast(tr('studio.toastTooLarge'))
     return
   }
 
@@ -369,7 +435,7 @@ async function handleFile(file: File): Promise<void> {
 
   try {
     const dataUrl = await readFileAsDataUrl(file)
-    setWorking('正在本地去背...')
+    setWorkingKey('studio.toastCutout')
     await new Promise((resolve) => window.setTimeout(resolve, 30))
 
     let mattedDataUrl: string | undefined
@@ -384,7 +450,7 @@ async function handleFile(file: File): Promise<void> {
       // Fall through to the local heuristic.
     }
 
-    setWorking('正在拆件、绑骨、准备抽象...')
+    setWorkingKey('studio.toastSplit')
     await new Promise((resolve) => window.setTimeout(resolve, 30))
     const pack = await buildPetPackFromImage(dataUrl, {
       mattedDataUrl,
@@ -392,11 +458,13 @@ async function handleFile(file: File): Promise<void> {
       name: file.name
     })
     await setPack(pack)
-    showToast(engine === 'onnx' ? '拆完了，本地 ONNX 去背' : '拆完了，本地启发式去背')
+    showToast(engine === 'onnx' ? tr('studio.toastDoneOnnx') : tr('studio.toastDoneHeuristic'))
   } catch (error) {
     if (previousPack) await setPack(previousPack)
     else showUploadState()
-    showToast(error instanceof Error ? error.message : '处理失败')
+    showToast(
+      error instanceof Error ? localizeError(error.message, lang) : tr('studio.toastProcessFail')
+    )
   }
 }
 
@@ -412,7 +480,12 @@ document.addEventListener('click', (event) => {
 })
 
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') setViewMenuOpen(false)
+  if (event.key !== 'Escape') return
+  if (!tutorialOverlay.classList.contains('hidden')) {
+    closeTutorial()
+    return
+  }
+  setViewMenuOpen(false)
 })
 
 viewMenu.addEventListener('click', (event) => {
@@ -431,6 +504,33 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('[data-close]'
 }
 
 reopenPreviewBtn.addEventListener('click', () => setPanelOpen('preview', true))
+
+/* ---------- 教程与语言 ---------- */
+
+function openTutorial(): void {
+  setViewMenuOpen(false)
+  tutorialOverlay.classList.remove('hidden')
+  tutorialClose.focus()
+}
+
+function closeTutorial(): void {
+  tutorialOverlay.classList.add('hidden')
+  tutorialBtn.focus()
+}
+
+tutorialBtn.addEventListener('click', () => openTutorial())
+tutorialClose.addEventListener('click', () => closeTutorial())
+tutorialOverlay.addEventListener('click', (event) => {
+  if (event.target === tutorialOverlay) closeTutorial()
+})
+
+langBtn.addEventListener('click', () => {
+  const next: Language = lang === 'zh' ? 'en' : 'zh'
+  void window.petApi
+    .updatePetSettings({ language: next })
+    .then((settings) => applyLanguage(settings.language))
+    .catch(() => applyLanguage(next))
+})
 
 /* ---------- 原图浮窗拖动 ---------- */
 
@@ -539,7 +639,7 @@ randomBtn.addEventListener('click', () => {
   updateReport()
   renderParts()
   previewStart = performance.now()
-  showToast('已随机重组，适配度已放弃治疗')
+  showToast(tr('studio.toastShuffled'))
 })
 
 saveBtn.addEventListener('click', async () => {
@@ -550,17 +650,17 @@ saveBtn.addEventListener('click', async () => {
   try {
     const result = await window.petApi.savePet(currentPack)
     if (!result.ok) {
-      showToast(result.error ?? '保存失败')
+      showToast(result.error ?? tr('studio.toastSaveFail'))
       return
     }
     const activated = await window.petApi.activatePet(currentPack.id)
     if (!activated.ok) {
-      showToast(activated.error ?? '召唤失败')
+      showToast(activated.error ?? tr('studio.toastSummonFail'))
       return
     }
     activeId = currentPack.id
     await refreshPetList()
-    showToast('已保存并召唤到桌面')
+    showToast(tr('studio.toastSaved'))
   } finally {
     saveBtn.disabled = false
   }
@@ -570,13 +670,23 @@ petName.addEventListener('input', () => {
   if (currentPack) currentPack.name = petName.value.slice(0, 24)
 })
 
+window.petApi.onSettingsChanged((settings) => applyLanguage(settings.language))
+window.petApi.onOpenTutorial(() => openTutorial())
+
 async function init(): Promise<void> {
   try {
     const capabilities = await window.petApi.getCapabilities()
-    engineBadge.textContent =
-      capabilities.backgroundRemoval === 'onnx' ? '本地 ONNX · 离线' : '本地启发式 · 离线'
+    engineMode = capabilities.backgroundRemoval === 'onnx' ? 'onnx' : 'heuristic'
   } catch {
-    engineBadge.textContent = '本地模式 · 离线'
+    engineMode = 'fallback'
+  }
+  refreshEngineBadge()
+
+  try {
+    const settings = await window.petApi.getPetSettings()
+    applyLanguage(settings.language)
+  } catch {
+    applyLanguage('zh')
   }
 
   await refreshPetList()

@@ -115,6 +115,10 @@ export type PetAnimation =
 
 export type PetEnergy = 'calm' | 'normal' | 'playful'
 
+export type Language = 'zh' | 'en'
+
+export type PetGame = 'catch' | 'rps' | 'teaser'
+
 export interface PetSettings {
   /** Window opacity, clamped to 0.25 - 1. */
   opacity: number
@@ -123,6 +127,9 @@ export interface PetSettings {
   autoWander: boolean
   allowSleep: boolean
   energy: PetEnergy
+  /** Let the pet occasionally borrow the cursor for a few seconds. */
+  mischief: boolean
+  language: Language
 }
 
 export type PetCommand =
@@ -130,6 +137,9 @@ export type PetCommand =
   | { type: 'toggle-wander' }
   | { type: 'react' }
   | { type: 'play'; animation: PetAnimation }
+  | { type: 'steal-cursor' }
+  | { type: 'game'; game: PetGame }
+  | { type: 'stop-game' }
   | { type: 'settings'; settings: PetSettings }
   | { type: 'toast'; text: string }
 
@@ -155,6 +165,8 @@ export interface PetApi {
   getCapabilities(): Promise<Capabilities>
   onPetUpdated(callback: (pack: PetPack | null) => void): () => void
   onPetCommand(callback: (command: PetCommand) => void): () => void
+  onSettingsChanged(callback: (settings: PetSettings) => void): () => void
+  onOpenTutorial(callback: () => void): () => void
 }
 
 declare global {

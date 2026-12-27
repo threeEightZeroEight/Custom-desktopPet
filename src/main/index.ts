@@ -17,11 +17,15 @@ import path from 'node:path'
 import { removeBackgroundBuffer } from './backgroundRemoval'
 import { IPC } from '../shared/ipc'
 import { DEFAULT_PET_SETTINGS, MAX_MODEL_INPUT_BYTES } from '../shared/constants'
+import { translate, type MessageKey } from '../shared/i18n'
 import type {
   Capabilities,
   ImportFileResult,
+  Language,
+  PetAnimation,
   PetCommand,
   PetEnergy,
+  PetGame,
   PetPack,
   PetSettings,
   PetSummary,
@@ -41,6 +45,11 @@ let tray: Tray | null = null
 let isQuitting = false
 let lastImport: { source: string; dest: string } | null = null
 let petOpacity = DEFAULT_PET_SETTINGS.opacity
+let currentLanguage: Language = DEFAULT_PET_SETTINGS.language
+
+function mt(key: MessageKey, vars?: Record<string, string | number>): string {
+  return translate(currentLanguage, key, vars)
+}
 
 interface AppSettings {
   activePetId: string | null
@@ -48,6 +57,7 @@ interface AppSettings {
 }
 
 const PET_ENERGIES: PetEnergy[] = ['calm', 'normal', 'playful']
+const LANGUAGES: Language[] = ['zh', 'en']
 
 function normalizePetSettings(input: unknown): PetSettings {
   const raw = (input && typeof input === 'object' ? input : {}) as Partial<PetSettings>
@@ -68,7 +78,12 @@ function normalizePetSettings(input: unknown): PetSettings {
     size,
     autoWander: typeof raw.autoWander === 'boolean' ? raw.autoWander : DEFAULT_PET_SETTINGS.autoWander,
     allowSleep: typeof raw.allowSleep === 'boolean' ? raw.allowSleep : DEFAULT_PET_SETTINGS.allowSleep,
-    energy
+    energy,
+    mischief: typeof raw.mischief === 'boolean' ? raw.mischief : DEFAULT_PET_SETTINGS.mischief,
+    language:
+      typeof raw.language === 'string' && (LANGUAGES as string[]).includes(raw.language)
+        ? (raw.language as Language)
+        : DEFAULT_PET_SETTINGS.language
   }
 }
 
@@ -120,7 +135,7 @@ function isInside(parent: string, target: string): boolean {
 }
 
 function safeId(id: string): string {
-  if (!/^[a-zA-Z0-9_-]{3,80}$/.test(id)) throw new Error('非法的宠物 ID')
+  if (!/^[a-zA-Z0-9_-]{3,80}$/.test(id)) throw new Error(mt('error.badId'))
   return id
 }
 
@@ -187,8 +202,12 @@ function applyPetOpacity(opacity: number): void {
 
 async function updatePetSettings(patch: Partial<PetSettings>): Promise<PetSettings> {
   const next = (await updateSettings({ petSettings: patch })).petSettings
+  const languageChanged = next.language !== currentLanguage
+  currentLanguage = next.language
   applyPetOpacity(next.opacity)
   sendPetCommand({ type: 'settings', settings: next })
+  studioWindow?.webContents.send(IPC.petSettingsChanged, next)
+  if (languageChanged) refreshTrayMenu()
   return next
 }
 
@@ -244,15 +263,15 @@ function broadcastPet(pack: PetPack | null): void {
 async function savePet(pack: PetPack): Promise<SavePetResult> {
   try {
     const id = safeId(pack.id)
-    if (!pack.name || typeof pack.name !== 'string') throw new Error('缺少宠物名字')
-    if (!Array.isArray(pack.parts) || !pack.parts.length) throw new Error('没有可保存的部件')
+    if (!pack.name || typeof pack.name !== 'string') throw new Error(mt('error.missingName'))
+    if (!Array.isArray(pack.parts) || !pack.parts.length) throw new Error(mt('error.noParts'))
     if (pack.sourceImageDataUrl && pack.sourceImageDataUrl.length > 30 * 1024 * 1024) {
-      throw new Error('原图太大')
+      throw new Error(mt('error.sourceTooBig'))
     }
     const clean: PetPack = {
       ...pack,
       id,
-      name: pack.name.trim().slice(0, 24) || '未命名宠物',
+      name: pack.name.trim().slice(0, 24) || (currentLanguage === 'en' ? 'Unnamed Pet' : '未命名宠物'),
       createdAt: pack.createdAt || new Date().toISOString()
     }
     const dir = path.join(petsDir(), id)
@@ -271,7 +290,7 @@ async function savePet(pack: PetPack): Promise<SavePetResult> {
 async function activatePet(id: string): Promise<{ ok: boolean; error?: string }> {
   try {
     const pack = await readPet(safeId(id))
-    if (!pack) return { ok: false, error: '找不到这只宠物' }
+    if (!pack) return { ok: false, error: mt('error.petNotFound') }
     await updateSettings({ activePetId: pack.id })
     broadcastPet(pack)
     return { ok: true }
@@ -284,7 +303,7 @@ async function deletePet(id: string): Promise<{ ok: boolean; error?: string }> {
   try {
     const safe = safeId(id)
     const dir = path.join(petsDir(), safe)
-    if (!isInside(petsDir(), dir)) return { ok: false, error: '非法路径' }
+    if (!isInside(petsDir(), dir)) return { ok: false, error: mt('error.badPath') }
     await rm(dir, { recursive: true, force: true })
     const settings = await readSettings()
     if (settings.activePetId === safe) {
@@ -301,10 +320,10 @@ async function deletePet(id: string): Promise<{ ok: boolean; error?: string }> {
 
 async function importDroppedFile(filePath: string): Promise<ImportFileResult> {
   try {
-    if (!filePath || !path.isAbsolute(filePath)) return { ok: false, error: '无法读取文件路径' }
+    if (!filePath || !path.isAbsolute(filePath)) return { ok: false, error: mt('error.unreadablePath') }
     const info = await stat(filePath)
-    if (!info.isFile()) return { ok: false, error: '只能投喂文件，不能投喂文件夹' }
-    if (info.size > 500 * 1024 * 1024) return { ok: false, error: '文件超过 500MB，宠物吃不下' }
+    if (!info.isFile()) return { ok: false, error: mt('error.onlyFiles') }
+    if (info.size > 500 * 1024 * 1024) return { ok: false, error: mt('error.fileTooBig') }
     const day = new Date().toISOString().slice(0, 10)
     const destDir = path.join(inboxDir(), day)
     await mkdir(destDir, { recursive: true })
@@ -324,11 +343,11 @@ async function importDroppedFile(filePath: string): Promise<ImportFileResult> {
 }
 
 async function undoLastImport(): Promise<UndoResult> {
-  if (!lastImport) return { ok: false, error: '没有可撤销的投喂' }
+  if (!lastImport) return { ok: false, error: mt('error.nothingToUndo') }
   const { dest } = lastImport
   if (!isInside(inboxDir(), dest)) {
     lastImport = null
-    return { ok: false, error: '撤销路径不安全' }
+    return { ok: false, error: mt('error.unsafeUndo') }
   }
   try {
     await unlink(dest)
@@ -345,7 +364,7 @@ function sendPetCommand(command: PetCommand): void {
 
 async function feedFileViaDialog(): Promise<void> {
   const options = {
-    title: '选择要投喂的文件',
+    title: mt('dialog.feedTitle'),
     properties: ['openFile' as const]
   }
   const result =
@@ -357,11 +376,16 @@ async function feedFileViaDialog(): Promise<void> {
   if (imported.ok) {
     sendPetCommand({
       type: 'toast',
-      text: `叼走了「${imported.fileName ?? '文件'}」→ 宠物窝（右键可撤销）`
+      text: mt('toast.fed', { name: imported.fileName ?? (currentLanguage === 'en' ? 'file' : '文件') })
     })
     sendPetCommand({ type: 'react' })
   } else {
-    sendPetCommand({ type: 'toast', text: `咬不动：${imported.error ?? '未知原因'}` })
+    sendPetCommand({
+      type: 'toast',
+      text: mt('toast.biteFail', {
+        error: imported.error ?? (currentLanguage === 'en' ? 'unknown reason' : '未知原因')
+      })
+    })
   }
 }
 
@@ -372,13 +396,50 @@ async function openInbox(): Promise<void> {
 
 const OPACITY_LEVELS = [1, 0.85, 0.7, 0.5, 0.3]
 
-const SIZE_LEVELS: Array<{ label: string; value: number }> = [
-  { label: '迷你', value: 0.7 },
-  { label: '小', value: 0.85 },
-  { label: '正常', value: 1 },
-  { label: '大', value: 1.2 },
-  { label: '巨大', value: 1.45 }
+const SIZE_LEVELS: Array<{ labelKey: MessageKey; value: number }> = [
+  { labelKey: 'size.tiny', value: 0.7 },
+  { labelKey: 'size.small', value: 0.85 },
+  { labelKey: 'size.normal', value: 1 },
+  { labelKey: 'size.large', value: 1.2 },
+  { labelKey: 'size.huge', value: 1.45 }
 ]
+
+async function undoFeedWithToast(): Promise<void> {
+  const result = await undoLastImport()
+  sendPetCommand({
+    type: 'toast',
+    text: result.ok
+      ? mt('toast.undoDone', { name: result.restored ?? '' })
+      : result.error ?? mt('toast.undoFail')
+  })
+}
+
+function languageMenuTemplate(): MenuItemConstructorOptions {
+  return {
+    label: mt('menu.language'),
+    submenu: LANGUAGES.map((lang) => ({
+      label: mt(lang === 'zh' ? 'lang.zh' : 'lang.en'),
+      type: 'radio' as const,
+      checked: currentLanguage === lang,
+      click: () => void updatePetSettings({ language: lang })
+    }))
+  }
+}
+
+function gamesMenuTemplate(): MenuItemConstructorOptions {
+  const games: Array<{ key: MessageKey; game: PetGame }> = [
+    { key: 'game.catch', game: 'catch' },
+    { key: 'game.rps', game: 'rps' },
+    { key: 'game.teaser', game: 'teaser' }
+  ]
+  return {
+    label: mt('menu.games'),
+    submenu: games.map(({ key, game }) => ({
+      label: mt(key),
+      click: () => sendPetCommand({ type: 'game', game })
+    }))
+  }
+}
 
 async function showPetMenu(): Promise<void> {
   const settings = (await readSettings()).petSettings
@@ -386,117 +447,115 @@ async function showPetMenu(): Promise<void> {
     await updatePetSettings(patch)
     if (toast) sendPetCommand({ type: 'toast', text: toast })
   }
+  const trick = (key: MessageKey, animation: PetAnimation): MenuItemConstructorOptions => ({
+    label: mt(key),
+    click: () => sendPetCommand({ type: 'play', animation })
+  })
   const template: MenuItemConstructorOptions[] = [
-    { label: '打开工坊', click: () => openStudio() },
+    { label: mt('menu.openStudio'), click: () => openStudio() },
     {
-      label: '让它表演',
+      label: mt('menu.tricks'),
       submenu: [
-        { label: '挥手', click: () => sendPetCommand({ type: 'play', animation: 'wave' }) },
-        { label: '跳舞', click: () => sendPetCommand({ type: 'play', animation: 'dance' }) },
-        { label: '蹦一下', click: () => sendPetCommand({ type: 'play', animation: 'jump' }) },
-        { label: '转圈', click: () => sendPetCommand({ type: 'play', animation: 'spin' }) },
-        { label: '伸懒腰', click: () => sendPetCommand({ type: 'play', animation: 'stretch' }) },
-        { label: '东张西望', click: () => sendPetCommand({ type: 'play', animation: 'curious' }) },
-        { label: '打喷嚏', click: () => sendPetCommand({ type: 'play', animation: 'sneeze' }) }
+        trick('trick.wave', 'wave'),
+        trick('trick.dance', 'dance'),
+        trick('trick.jump', 'jump'),
+        trick('trick.spin', 'spin'),
+        trick('trick.stretch', 'stretch'),
+        trick('trick.curious', 'curious'),
+        trick('trick.sneeze', 'sneeze'),
+        { type: 'separator' },
+        {
+          label: mt('trick.stealCursor'),
+          click: () => sendPetCommand({ type: 'steal-cursor' })
+        }
       ]
     },
     {
-      label: '宠物设置',
+      label: mt('menu.settings'),
       submenu: [
         {
-          label: '行为',
+          label: mt('settings.behavior'),
           submenu: [
             {
-              label: '自动游荡',
+              label: mt('settings.autoWander'),
               type: 'checkbox',
               checked: settings.autoWander,
               click: () => void changeSettings({ autoWander: !settings.autoWander })
             },
             {
-              label: '允许打盹',
+              label: mt('settings.allowSleep'),
               type: 'checkbox',
               checked: settings.allowSleep,
               click: () => void changeSettings({ allowSleep: !settings.allowSleep })
             },
+            {
+              label: mt('settings.mischief'),
+              type: 'checkbox',
+              checked: settings.mischief,
+              click: () => void changeSettings({ mischief: !settings.mischief })
+            },
             { type: 'separator' },
             {
-              label: '性格',
-              submenu: [
-                {
-                  label: '安静',
-                  type: 'radio',
-                  checked: settings.energy === 'calm',
-                  click: () => void changeSettings({ energy: 'calm' })
-                },
-                {
-                  label: '正常',
-                  type: 'radio',
-                  checked: settings.energy === 'normal',
-                  click: () => void changeSettings({ energy: 'normal' })
-                },
-                {
-                  label: '活泼',
-                  type: 'radio',
-                  checked: settings.energy === 'playful',
-                  click: () => void changeSettings({ energy: 'playful' })
-                }
-              ]
+              label: mt('settings.energy'),
+              submenu: (['calm', 'normal', 'playful'] as PetEnergy[]).map((energy) => ({
+                label: mt(`energy.${energy}` as MessageKey),
+                type: 'radio' as const,
+                checked: settings.energy === energy,
+                click: () => void changeSettings({ energy })
+              }))
             }
           ]
         },
         {
-          label: '大小',
+          label: mt('settings.size'),
           submenu: SIZE_LEVELS.map((level) => ({
-            label: level.label,
+            label: mt(level.labelKey),
             type: 'radio' as const,
             checked: Math.abs(settings.size - level.value) < 0.03,
-            click: () => void changeSettings({ size: level.value }, `大小：${level.label}`)
+            click: () =>
+              void changeSettings({ size: level.value }, mt('toast.size', { name: mt(level.labelKey) }))
           }))
         },
         {
-          label: '透明度',
+          label: mt('settings.opacity'),
           submenu: OPACITY_LEVELS.map((level) => ({
             label: `${Math.round(level * 100)}%`,
             type: 'radio' as const,
             checked: Math.abs(settings.opacity - level) < 0.03,
-            click: () => void changeSettings({ opacity: level }, `透明度：${Math.round(level * 100)}%`)
+            click: () =>
+              void changeSettings(
+                { opacity: level },
+                mt('toast.opacity', { value: Math.round(level * 100) })
+              )
           }))
         }
       ]
     },
-    {
-      label: '小游戏',
-      submenu: [
-        { label: '接住文件（敬请期待）', enabled: false },
-        { label: '猜拳（敬请期待）', enabled: false },
-        { label: '逗宠棒（敬请期待）', enabled: false }
-      ]
-    },
+    gamesMenuTemplate(),
+    languageMenuTemplate(),
     { type: 'separator' },
     {
-      label: '投喂文件...',
+      label: mt('menu.feed'),
       click: () => void feedFileViaDialog()
     },
     {
-      label: '打开宠物窝',
+      label: mt('menu.openInbox'),
       click: () => void openInbox()
     },
     {
-      label: '撤销上一次投喂',
-      click: async () => {
-        const result = await undoLastImport()
-        sendPetCommand({
-          type: 'toast',
-          text: result.ok ? `已撤销投喂：${result.restored ?? ''}` : result.error ?? '撤销失败'
-        })
-      }
+      label: mt('menu.undoFeed'),
+      click: () => void undoFeedWithToast()
     },
     { type: 'separator' },
     {
-      label: '让它回家',
+      label: mt('menu.tutorial'),
+      click: () => openTutorial()
+    },
+    {
+      label: mt('menu.resetHome'),
       click: () => sendPetCommand({ type: 'reset' })
     },
-    { label: '退出 PetStitch', click: () => app.quit() }
+    { label: mt('menu.quit'), click: () => app.quit() }
   ]
   Menu.buildFromTemplate(template).popup({ window: petWindow ?? undefined })
 }
@@ -591,6 +650,58 @@ function openStudio(): void {
   createStudioWindow()
 }
 
+function buildTrayTemplate(): MenuItemConstructorOptions[] {
+  return [
+    { label: mt('menu.openStudio'), click: () => openStudio() },
+    {
+      label: mt('tray.showHide'),
+      click: () => {
+        if (!petWindow) createPetWindow()
+        else if (petWindow.isVisible()) petWindow.hide()
+        else petWindow.showInactive()
+      }
+    },
+    {
+      label: mt('menu.resetHome'),
+      click: () => sendPetCommand({ type: 'reset' })
+    },
+    {
+      label: mt('tray.toggleWander'),
+      click: () => {
+        void (async () => {
+          const current = (await readSettings()).petSettings
+          await updatePetSettings({ autoWander: !current.autoWander })
+        })()
+      }
+    },
+    { type: 'separator' },
+    gamesMenuTemplate(),
+    languageMenuTemplate(),
+    { type: 'separator' },
+    {
+      label: mt('menu.feed'),
+      click: () => void feedFileViaDialog()
+    },
+    {
+      label: mt('menu.openInbox'),
+      click: () => void openInbox()
+    },
+    {
+      label: mt('menu.undoFeed'),
+      click: () => void undoFeedWithToast()
+    },
+    { type: 'separator' },
+    { label: mt('menu.tutorial'), click: () => openTutorial() },
+    { label: mt('menu.quit'), click: () => app.quit() }
+  ]
+}
+
+function refreshTrayMenu(): void {
+  if (!tray) return
+  tray.setToolTip(mt('tray.tooltip'))
+  tray.setContextMenu(Menu.buildFromTemplate(buildTrayTemplate()))
+}
+
 function createTray(): void {
   if (tray) return
   const iconPath =
@@ -601,60 +712,28 @@ function createTray(): void {
   if (icon.isEmpty()) icon = nativeImage.createEmpty()
   if (process.platform === 'darwin') icon.setTemplateImage(true)
   tray = new Tray(icon.resize({ width: process.platform === 'darwin' ? 18 : 20, height: process.platform === 'darwin' ? 18 : 20 }))
-  tray.setToolTip('PetStitch · 拼好宠')
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: '打开工坊', click: () => openStudio() },
-      {
-        label: '显示 / 隐藏桌宠',
-        click: () => {
-          if (!petWindow) createPetWindow()
-          else if (petWindow.isVisible()) petWindow.hide()
-          else petWindow.showInactive()
-        }
-      },
-      {
-        label: '让它回家',
-        click: () => sendPetCommand({ type: 'reset' })
-      },
-      {
-        label: '暂停 / 继续游荡',
-        click: () => {
-          void (async () => {
-            const current = (await readSettings()).petSettings
-            await updatePetSettings({ autoWander: !current.autoWander })
-          })()
-        }
-      },
-      { type: 'separator' },
-      {
-        label: '投喂文件...',
-        click: () => void feedFileViaDialog()
-      },
-      {
-        label: '打开宠物窝',
-        click: () => void openInbox()
-      },
-      {
-        label: '撤销上一次投喂',
-        click: async () => {
-          const result = await undoLastImport()
-          sendPetCommand({
-            type: 'toast',
-            text: result.ok ? `已撤销投喂：${result.restored ?? ''}` : result.error ?? '撤销失败'
-          })
-        }
-      },
-      { type: 'separator' },
-      { label: '退出 PetStitch', click: () => app.quit() }
-    ])
-  )
+  tray.setToolTip(mt('tray.tooltip'))
+  tray.setContextMenu(Menu.buildFromTemplate(buildTrayTemplate()))
   tray.on('double-click', () => openStudio())
+}
+
+function openTutorial(): void {
+  openStudio()
+  if (!studioWindow || studioWindow.isDestroyed()) return
+  const win = studioWindow
+  const send = (): void => {
+    if (!win.isDestroyed()) win.webContents.send(IPC.studioTutorial)
+  }
+  if (win.webContents.isLoading() || !win.webContents.getURL()) {
+    win.webContents.once('did-finish-load', send)
+  } else {
+    send()
+  }
 }
 
 function dataUrlToBuffer(dataUrl: string): Buffer {
   const match = /^data:image\/(?:png|jpeg|jpg|webp);base64,(.+)$/i.exec(dataUrl)
-  if (!match) throw new Error('不支持的图片格式')
+  if (!match) throw new Error(mt('error.unsupportedImage'))
   return Buffer.from(match[1], 'base64')
 }
 
@@ -694,7 +773,7 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.filesOpen, async (_event, target: string) => {
     if (!isInside(inboxDir(), target) && !isInside(petsDir(), target)) {
-      return { ok: false, error: '只能打开宠物窝或宠物目录中的文件' }
+      return { ok: false, error: mt('error.openOnlyInbox') }
     }
     const error = await shell.openPath(target)
     return { ok: !error, error: error || undefined }
@@ -702,7 +781,7 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.filesShow, (_event, target: string) => {
     if (!isInside(inboxDir(), target) && !isInside(petsDir(), target)) {
-      return { ok: false, error: '只能定位宠物窝或宠物目录中的文件' }
+      return { ok: false, error: mt('error.locateOnlyInbox') }
     }
     shell.showItemInFolder(target)
     return { ok: true }
@@ -711,11 +790,11 @@ function registerIpc(): void {
   ipcMain.handle(IPC.aiRemoveBackground, async (_event, dataUrl: string): Promise<RemoveBackgroundResult> => {
     try {
       if (typeof dataUrl !== 'string' || dataUrl.length > MAX_MODEL_INPUT_BYTES * 2) {
-        return { ok: false, error: '图片太大，无法本地去背' }
+        return { ok: false, error: mt('error.imageTooBigMatting') }
       }
-      if (!existsSync(modelPath())) return { ok: false, error: '本地去背模型不存在' }
+      if (!existsSync(modelPath())) return { ok: false, error: mt('error.modelMissing') }
       const input = dataUrlToBuffer(dataUrl)
-      if (input.length > MAX_MODEL_INPUT_BYTES) return { ok: false, error: '图片太大，无法本地去背' }
+      if (input.length > MAX_MODEL_INPUT_BYTES) return { ok: false, error: mt('error.imageTooBigMatting') }
       const output = await removeBackgroundBuffer(input, modelPath())
       return {
         ok: true,
@@ -738,6 +817,7 @@ if (!gotLock) {
     await ensureDirs()
     const initialSettings = await readSettings()
     petOpacity = initialSettings.petSettings.opacity
+    currentLanguage = initialSettings.petSettings.language
     session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
     session.defaultSession.setPermissionCheckHandler(() => false)
     registerIpc()
