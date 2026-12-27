@@ -58,5 +58,12 @@ jobs:
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          body: |
+            PetStitch 桌面宠物安装包。
+
+            - Windows：`PetStitch-Setup-*.exe` 双击安装，`PetStitch-Portable-*.exe` 免安装
+            - macOS：Apple Silicon 选 `arm64`，Intel 选 `x64`，打开 dmg 后拖进「应用程序」
+            - Linux：下载 `.AppImage`，赋予可执行权限后运行
+
+            安装包未做代码签名，首次打开如遇系统提示，请参考仓库 README 的说明。
           files: ${{ matrix.files }}
