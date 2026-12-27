@@ -17,7 +17,9 @@ jobs:
       matrix:
         include:
           - name: macOS Apple Silicon
-            os: macos-latest
+            # Cross-build arm64 on the Intel runner: macos-latest arm64
+            # runners have been stuck in the queue and cancelled.
+            os: macos-15-intel
             platform: mac
             arch: arm64
             files: |
