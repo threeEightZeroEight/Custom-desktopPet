@@ -14,6 +14,55 @@
     <canvas id="pet-canvas" aria-label="桌面宠物"></canvas>
     <div id="bubble" class="bubble hidden" role="status"></div>
     <div id="drop-hint" class="drop-hint hidden">松手，喂给它</div>
+
+    <div id="game-layer" class="game-layer hidden">
+      <div id="game-hud" class="game-hud hidden">
+        <span id="game-title" class="game-title"></span>
+        <span id="game-score" class="game-score"></span>
+        <span id="game-time" class="game-time"></span>
+        <button id="game-exit" class="game-exit" type="button">退出</button>
+      </div>
+      <div id="game-hint" class="game-hint hidden"></div>
+
+      <div id="rps-panel" class="rps-panel hidden" role="dialog" aria-modal="true">
+        <div class="rps-head">
+          <h2 id="rps-title">猜拳</h2>
+          <button id="rps-close" class="rps-close" type="button" aria-label="退出">×</button>
+        </div>
+        <div id="rps-score" class="rps-score"></div>
+        <div class="rps-arena">
+          <div class="rps-side">
+            <span id="rps-you-label" class="rps-side-label"></span>
+            <span id="rps-you-hand" class="rps-hand">?</span>
+          </div>
+          <span class="rps-vs">VS</span>
+          <div class="rps-side">
+            <span id="rps-pet-label" class="rps-side-label"></span>
+            <span id="rps-pet-hand" class="rps-hand">?</span>
+          </div>
+        </div>
+        <div id="rps-result" class="rps-result"></div>
+        <div class="rps-buttons">
+          <button id="rps-rock" class="rps-btn" type="button" data-move="rock">石头</button>
+          <button id="rps-paper" class="rps-btn" type="button" data-move="paper">布</button>
+          <button id="rps-scissors" class="rps-btn" type="button" data-move="scissors">剪刀</button>
+        </div>
+        <div id="rps-rule" class="rps-rule"></div>
+      </div>
+
+      <div id="game-result" class="game-result hidden" role="dialog" aria-modal="true">
+        <div class="game-result-kicker">PETSTITCH ARCADE</div>
+        <h2 id="game-result-title"></h2>
+        <p id="game-result-score"></p>
+        <p id="game-result-best" class="game-result-best"></p>
+        <p id="game-result-tip" class="game-result-tip"></p>
+        <div class="game-result-actions">
+          <button id="game-again" class="game-btn primary" type="button">再来一局</button>
+          <button id="game-quit" class="game-btn" type="button">退出</button>
+        </div>
+      </div>
+    </div>
+
     <script type="module" src="./pet/main.ts"></script>
   </body>
 </html>
