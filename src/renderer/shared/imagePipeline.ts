@@ -771,104 +771,131 @@ function roundedRect(
 }
 
 export function createDefaultPack(): PetPack {
-  const torsoData = drawPartDataUrl(150, 190, (ctx, w, h) => {
-    ctx.fillStyle = '#f28b6b'
+  const INK = '#0b0b0b'
+  const PAPER = '#fbfaf5'
+
+  const headData = drawPartDataUrl(150, 120, (ctx, w, h) => {
+    // 方块耳朵
+    ctx.fillStyle = INK
+    roundedRect(ctx, 16, 2, 30, 36, 4)
+    roundedRect(ctx, w - 46, 2, 30, 36, 4)
+    // 方形脸
+    ctx.fillStyle = PAPER
+    roundedRect(ctx, 8, 20, w - 16, h - 28, 10)
+    ctx.strokeStyle = INK
+    ctx.lineWidth = 7
+    ctx.lineJoin = 'round'
     ctx.beginPath()
-    ctx.ellipse(w / 2, h / 2, w / 2 - 2, h / 2 - 2, 0, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.fillStyle = '#ffd9c7'
-    ctx.beginPath()
-    ctx.ellipse(w / 2, h * 0.6, w * 0.28, h * 0.25, 0, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.strokeStyle = '#c9563f'
-    ctx.lineWidth = 3
-    ctx.lineCap = 'round'
-    ctx.setLineDash([3, 8])
-    ctx.beginPath()
-    ctx.moveTo(w / 2, h * 0.78)
-    ctx.lineTo(w / 2, h * 0.92)
+    ctx.roundRect(8, 20, w - 16, h - 28, 10)
     ctx.stroke()
-    ctx.setLineDash([])
+    // 头顶小方块
+    ctx.fillStyle = INK
+    roundedRect(ctx, w / 2 - 8, 5, 16, 16, 3)
   })
 
-  const eyeData = drawPartDataUrl(28, 32, (ctx, w, h) => {
-    ctx.fillStyle = '#fffdf8'
-    ctx.beginPath()
-    ctx.ellipse(w / 2, h / 2, w / 2 - 1, h / 2 - 1, 0, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.fillStyle = '#27211e'
-    ctx.beginPath()
-    ctx.ellipse(w / 2 + 1, h / 2 + 2, 7.5, 9.5, 0, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.fillStyle = '#fffdf8'
-    ctx.beginPath()
-    ctx.arc(w / 2 - 2, h / 2 - 3, 2.4, 0, Math.PI * 2)
-    ctx.fill()
+  const eyeData = drawPartDataUrl(26, 30, (ctx, w, h) => {
+    ctx.fillStyle = INK
+    roundedRect(ctx, 3, 2, w - 6, h - 4, 5)
+    ctx.fillStyle = PAPER
+    roundedRect(ctx, 7, 6, 6, 7, 1)
   })
 
-  const mouthData = drawPartDataUrl(46, 22, (ctx, w, h) => {
-    ctx.strokeStyle = '#27211e'
-    ctx.lineWidth = 5
-    ctx.lineCap = 'round'
+  const mouthData = drawPartDataUrl(44, 18, (ctx) => {
+    ctx.strokeStyle = INK
+    ctx.lineWidth = 4.5
+    ctx.lineJoin = 'miter'
+    ctx.lineCap = 'butt'
     ctx.beginPath()
-    ctx.moveTo(8, 6)
-    ctx.quadraticCurveTo(w / 2, h - 2, w - 8, 6)
+    ctx.moveTo(5, 4)
+    ctx.lineTo(14, 12)
+    ctx.lineTo(22, 5)
+    ctx.lineTo(30, 12)
+    ctx.lineTo(39, 4)
     ctx.stroke()
   })
 
-  const armData = drawPartDataUrl(28, 92, (ctx, w, h) => {
-    ctx.fillStyle = '#e8755a'
-    roundedRect(ctx, 2, 2, w - 4, h - 4, 14)
-    ctx.fillStyle = '#ffd9c7'
+  const torsoData = drawPartDataUrl(132, 130, (ctx, w, h) => {
+    ctx.fillStyle = PAPER
+    roundedRect(ctx, 6, 6, w - 12, h - 12, 10)
+    ctx.strokeStyle = INK
+    ctx.lineWidth = 7
+    ctx.lineJoin = 'round'
     ctx.beginPath()
-    ctx.arc(w / 2, h - 12, 9, 0, Math.PI * 2)
-    ctx.fill()
+    ctx.roundRect(6, 6, w - 12, h - 12, 10)
+    ctx.stroke()
+    // 胸前黑色方块核心
+    ctx.fillStyle = INK
+    roundedRect(ctx, w / 2 - 20, 40, 40, 40, 5)
+    ctx.fillStyle = PAPER
+    roundedRect(ctx, w / 2 - 7, 53, 14, 14, 2)
+    // 腰带
+    ctx.fillStyle = INK
+    roundedRect(ctx, 14, 100, w - 28, 12, 2)
   })
 
-  const legData = drawPartDataUrl(36, 74, (ctx, w, h) => {
-    ctx.fillStyle = '#2f8f83'
-    roundedRect(ctx, 2, 2, w - 4, h - 4, 16)
-    ctx.fillStyle = '#256f66'
+  const armData = drawPartDataUrl(34, 104, (ctx, w) => {
+    ctx.fillStyle = PAPER
+    roundedRect(ctx, 5, 4, w - 10, 76, 6)
+    ctx.strokeStyle = INK
+    ctx.lineWidth = 6
+    ctx.lineJoin = 'round'
     ctx.beginPath()
-    ctx.ellipse(w / 2, h - 10, w / 2 - 3, 8, 0, 0, Math.PI * 2)
-    ctx.fill()
+    ctx.roundRect(5, 4, w - 10, 76, 6)
+    ctx.stroke()
+    ctx.fillStyle = INK
+    roundedRect(ctx, 4, 78, w - 8, 22, 6)
+  })
+
+  const legData = drawPartDataUrl(46, 70, (ctx, w) => {
+    ctx.fillStyle = PAPER
+    roundedRect(ctx, 8, 4, w - 16, 46, 6)
+    ctx.strokeStyle = INK
+    ctx.lineWidth = 6
+    ctx.lineJoin = 'round'
+    ctx.beginPath()
+    ctx.roundRect(8, 4, w - 16, 46, 6)
+    ctx.stroke()
+    ctx.fillStyle = INK
+    roundedRect(ctx, 4, 42, w - 8, 24, 6)
   })
 
   const parts: PetPart[] = [
-    { id: 'part-torso', label: 'torso', dataUrl: torsoData, width: 150, height: 190 },
-    { id: 'part-armL', label: 'armL', dataUrl: armData, width: 26, height: 90 },
-    { id: 'part-armR', label: 'armR', dataUrl: armData, width: 26, height: 90 },
-    { id: 'part-legL', label: 'legL', dataUrl: legData, width: 34, height: 72 },
-    { id: 'part-legR', label: 'legR', dataUrl: legData, width: 34, height: 72 },
+    { id: 'part-torso', label: 'torso', dataUrl: torsoData, width: 132, height: 130 },
+    { id: 'part-head', label: 'head', dataUrl: headData, width: 150, height: 120 },
+    { id: 'part-armL', label: 'armL', dataUrl: armData, width: 34, height: 104 },
+    { id: 'part-armR', label: 'armR', dataUrl: armData, width: 34, height: 104 },
+    { id: 'part-legL', label: 'legL', dataUrl: legData, width: 46, height: 70 },
+    { id: 'part-legR', label: 'legR', dataUrl: legData, width: 46, height: 70 },
     { id: 'part-eyeL', label: 'eyeL', dataUrl: eyeData, width: 26, height: 30 },
     { id: 'part-eyeR', label: 'eyeR', dataUrl: eyeData, width: 26, height: 30 },
-    { id: 'part-mouth', label: 'mouth', dataUrl: mouthData, width: 44, height: 20 }
+    { id: 'part-mouth', label: 'mouth', dataUrl: mouthData, width: 44, height: 18 }
   ]
 
   const bones: RigBone[] = [
     { id: 'root', parent: null, x: 0, y: 0 },
-    { id: 'torso', parent: 'root', x: 0, y: -80 },
-    { id: 'head', parent: 'torso', x: 0, y: -110 },
-    { id: 'armL', parent: 'torso', x: -70, y: -100 },
-    { id: 'armR', parent: 'torso', x: 70, y: -100 },
+    { id: 'torso', parent: 'root', x: 0, y: -132 },
+    { id: 'head', parent: 'torso', x: 0, y: -92 },
+    { id: 'armL', parent: 'torso', x: -72, y: 0 },
+    { id: 'armR', parent: 'torso', x: 72, y: 0 },
     { id: 'legL', parent: 'root', x: -32, y: -72 },
     { id: 'legR', parent: 'root', x: 32, y: -72 }
   ]
 
   const slots: RigSlot[] = [
-    { id: 'slot-torso', bone: 'torso', partId: 'part-torso', x: 0, y: -50, z: 20 },
-    { id: 'slot-armL', bone: 'armL', partId: 'part-armL', x: -18, y: 35, z: 30 },
-    { id: 'slot-armR', bone: 'armR', partId: 'part-armR', x: 18, y: 35, z: 31 },
-    { id: 'slot-legL', bone: 'legL', partId: 'part-legL', x: -2, y: 36, z: 10 },
-    { id: 'slot-legR', bone: 'legR', partId: 'part-legR', x: 2, y: 36, z: 11 },
-    { id: 'slot-eyeL', bone: 'head', partId: 'part-eyeL', x: -28, y: 22, z: 50 },
-    { id: 'slot-eyeR', bone: 'head', partId: 'part-eyeR', x: 28, y: 22, z: 51 },
-    { id: 'slot-mouth', bone: 'head', partId: 'part-mouth', x: 0, y: 62, z: 52 }
+    { id: 'slot-torso', bone: 'torso', partId: 'part-torso', x: 0, y: 2, z: 20 },
+    { id: 'slot-head', bone: 'head', partId: 'part-head', x: 0, y: 8, z: 40 },
+    { id: 'slot-armL', bone: 'armL', partId: 'part-armL', x: -8, y: 6, z: 30 },
+    { id: 'slot-armR', bone: 'armR', partId: 'part-armR', x: 8, y: 6, z: 31 },
+    { id: 'slot-legL', bone: 'legL', partId: 'part-legL', x: -2, y: 34, z: 10 },
+    { id: 'slot-legR', bone: 'legR', partId: 'part-legR', x: 2, y: 34, z: 11 },
+    { id: 'slot-eyeL', bone: 'head', partId: 'part-eyeL', x: -30, y: 6, z: 50 },
+    { id: 'slot-eyeR', bone: 'head', partId: 'part-eyeR', x: 30, y: 6, z: 51 },
+    { id: 'slot-mouth', bone: 'head', partId: 'part-mouth', x: 0, y: 34, z: 52 }
   ]
 
   return {
     id: 'builtin-default',
-    name: '缝合怪 0 号',
+    name: '方块人 0 号',
     createdAt: new Date().toISOString(),
     parts,
     rig: {
