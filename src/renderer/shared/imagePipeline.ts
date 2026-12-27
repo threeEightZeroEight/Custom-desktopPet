@@ -108,6 +108,31 @@ export function mapSliceRect(rect: Rect, mapping: SliceMapping): DesignSlice {
   }
 }
 
+export interface Size {
+  width: number
+  height: number
+}
+
+/**
+ * Maps a slice drawn on any source image (matted cutout or original image) to
+ * rig design units. Both images cover the same full frame but may have
+ * different pixel sizes, so the rect is first scaled into cutout pixels and
+ * then mapped with the pet's original cutout mapping.
+ */
+export function mapSliceRectFromSource(
+  rect: Rect,
+  sourceSize: Size,
+  cutoutSize: Size,
+  mapping: SliceMapping
+): DesignSlice {
+  const sx = cutoutSize.width / Math.max(1, sourceSize.width)
+  const sy = cutoutSize.height / Math.max(1, sourceSize.height)
+  return mapSliceRect(
+    { x: rect.x * sx, y: rect.y * sy, width: rect.width * sx, height: rect.height * sy },
+    mapping
+  )
+}
+
 export function imageDataToDataUrl(imageData: ImageData): string {
   const canvas = document.createElement('canvas')
   canvas.width = imageData.width

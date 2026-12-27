@@ -10,11 +10,12 @@ import {
   removePart,
   renamePart,
   replacePartImage,
+  repositionPart,
   resetSlotTransform,
   setSlotBone,
   slotLayerIndex
 } from '../src/renderer/shared/rigEditing'
-import { computeSliceMapping, mapSliceRect } from '../src/renderer/shared/imagePipeline'
+import { computeSliceMapping, mapSliceRect, mapSliceRectFromSource } from '../src/renderer/shared/imagePipeline'
 
 const bones: RigBone[] = [
   { id: 'root', parent: null, x: 0, y: 0 },
@@ -191,6 +192,19 @@ describe('rig editing', () => {
     expect(orderedSlots(pack.rig).at(-1)?.id).toBe('slot-slice-abc')
     expect(orderedSlots(pack.rig).map((item) => item.z)).toEqual([10, 20, 30, 40])
   })
+
+  it('repositions a part by its design centre while keeping its transform', () => {
+    const pack = makePack()
+    const slot = pack.rig.slots.find((item) => item.id === 'slot-armL')!
+    slot.rotation = 0.4
+    slot.scaleX = 1.5
+    expect(repositionPart(pack, 'part-armL', 10, -200)).toBe(true)
+    expect(slot.x).toBe(82)
+    expect(slot.y).toBe(-68)
+    expect(slot.rotation).toBe(0.4)
+    expect(slot.scaleX).toBe(1.5)
+    expect(repositionPart(pack, 'missing', 0, 0)).toBe(false)
+  })
 })
 
 describe('manual slice mapping', () => {
@@ -224,6 +238,23 @@ describe('manual slice mapping', () => {
 
     const bottom = mapSliceRect({ x: 20, y: 50, width: 40, height: 40 }, mapping)
     expect(bottom.centerY).toBeCloseTo(-75, 5)
+  })
+
+  it('maps slices cut from a differently sized source through the cutout mapping', () => {
+    const mapping = { scale: 3.75, bbox: { x: 20, y: 10, width: 40, height: 80 } }
+    const fromCutout = mapSliceRect({ x: 20, y: 50, width: 40, height: 40 }, mapping)
+    const fromSource = mapSliceRectFromSource(
+      { x: 40, y: 100, width: 80, height: 80 },
+      { width: 200, height: 200 },
+      { width: 100, height: 100 },
+      mapping
+    )
+    expect(fromSource.x).toBeCloseTo(fromCutout.x, 5)
+    expect(fromSource.y).toBeCloseTo(fromCutout.y, 5)
+    expect(fromSource.width).toBeCloseTo(fromCutout.width, 5)
+    expect(fromSource.height).toBeCloseTo(fromCutout.height, 5)
+    expect(fromSource.centerX).toBeCloseTo(fromCutout.centerX, 5)
+    expect(fromSource.centerY).toBeCloseTo(fromCutout.centerY, 5)
   })
 
   it('falls back to the full image when there is no alpha', () => {

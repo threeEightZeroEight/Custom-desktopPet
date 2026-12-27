@@ -126,6 +126,24 @@ export function replacePartImage(
   return true
 }
 
+/**
+ * Moves a part so its image centre lands on the given rig design position.
+ * Bone binding, rotation, scale, flip and layer order stay untouched.
+ */
+export function repositionPart(
+  pack: PetPack,
+  partId: string,
+  centerX: number,
+  centerY: number
+): boolean {
+  const slot = pack.rig.slots.find((item) => item.partId === partId)
+  if (!slot) return false
+  const world = boneWorldPositions(pack.rig.bones).get(slot.bone) ?? { x: 0, y: 0 }
+  slot.x = centerX - world.x
+  slot.y = centerY - world.y
+  return true
+}
+
 export function removePart(pack: PetPack, partId: string): boolean {
   if (pack.parts.length <= 1) return false
   const before = pack.parts.length

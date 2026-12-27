@@ -17,7 +17,7 @@ import {
   cropImageDataToDataUrl,
   defaultBoneForLabel,
   imageDataFromSource,
-  mapSliceRect,
+  mapSliceRectFromSource,
   randomizePack,
   type Rect,
   type SliceMapping
@@ -38,6 +38,7 @@ import {
   removePart,
   renamePart,
   replacePartImage,
+  repositionPart,
   resetSlotTransform,
   setSlotBone,
   slotLayerIndex,
@@ -185,7 +186,10 @@ interface SliceSession {
   sources: SliceSource[]
   activeKey: SliceSourceKey
   imageData: ImageData | null
+  /** Mapping of the pet's cutout image used when the rig was built. */
   mapping: SliceMapping | null
+  /** Pixel size of the pet's cutout image that `mapping` belongs to. */
+  cutoutSize: { width: number; height: number } | null
   scale: number
   token: number
   tool: SliceTool
@@ -1191,7 +1195,8 @@ function refreshSliceDialogTexts(): void {
 
 async function loadSliceSource(): Promise<void> {
   const session = sliceSession
-  if (!session) return
+  const pack = currentPack
+  if (!session || !pack) return
   const source = session.sources.find((item) => item.key === session.activeKey)
   if (!source) return
   const token = session.token
@@ -1205,7 +1210,20 @@ async function loadSliceSource(): Promise<void> {
     const imageData = await imageDataFromSource(source.dataUrl, 768)
     if (!sliceSession || sliceSession !== session || session.token !== token) return
     session.imageData = imageData
-    session.mapping = computeSliceMapping(imageData)
+    if (source.key === 'matted') {
+      session.mapping = computeSliceMapping(imageData)
+      session.cutoutSize = { width: imageData.width, height: imageData.height }
+    } else if (!session.mapping || !session.cutoutSize) {
+      if (pack.mattedImageDataUrl) {
+        const cutout = await imageDataFromSource(pack.mattedImageDataUrl, 768)
+        if (!sliceSession || sliceSession !== session || session.token !== token) return
+        session.mapping = computeSliceMapping(cutout)
+        session.cutoutSize = { width: cutout.width, height: cutout.height }
+      } else {
+        session.mapping = computeSliceMapping(imageData)
+        session.cutoutSize = { width: imageData.width, height: imageData.height }
+      }
+    }
     clearSliceSelection(session)
     sliceCanvas.width = imageData.width
     sliceCanvas.height = imageData.height
@@ -1253,6 +1271,7 @@ function openSliceDialog(mode: 'add' | 'replace', targetPartId?: string): void {
     activeKey: sources[0].key,
     imageData: null,
     mapping: null,
+    cutoutSize: null,
     scale: 1,
     token: (sliceSession?.token ?? 0) + 1,
     tool: preferredSliceTool,
@@ -1513,7 +1532,12 @@ async function confirmSlice(): Promise<void> {
     )
     return
   }
-  const design = mapSliceRect(rect, session.mapping)
+  const design = mapSliceRectFromSource(
+    rect,
+    session.imageData,
+    session.cutoutSize ?? session.imageData,
+    session.mapping
+  )
 
   if (session.mode === 'replace' && session.targetPartId) {
     const label = sliceLabel.value as PartLabel
@@ -1525,6 +1549,7 @@ async function confirmSlice(): Promise<void> {
       closeSliceDialog()
       return
     }
+    repositionPart(pack, session.targetPartId, design.centerX, design.centerY)
     relabelPart(pack, session.targetPartId, label)
     await refreshPartImages()
     closeSliceDialog()
