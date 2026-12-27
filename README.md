@@ -33,7 +33,7 @@ PetStitch 是一个纯本地的跨平台桌面宠物。和常见桌宠最大的�
 | Windows | `PetStitch-Portable-*.exe` | 免安装版，双击直接运行 |
 | macOS（Apple Silicon） | `PetStitch-*-mac-arm64.dmg` | 打开后把 PetStitch 拖进「应用程序」 |
 | macOS（Intel） | `PetStitch-*-mac-x64.dmg` | 同上 |
-| Linux | `PetStitch-*-linux-x64.AppImage` | 赋予可执行权限后双击运行 |
+| Linux | `PetStitch-*-linux-x86_64.AppImage` | 赋予可执行权限后双击运行 |
 
 > 安装包目前没有代码签名：macOS 首次打开如果提示「无法验证开发者」，请在「应用程序」里右键 PetStitch → 打开；Windows 如果弹出 SmartScreen 提示，点「更多信息 → 仍要运行」。
 

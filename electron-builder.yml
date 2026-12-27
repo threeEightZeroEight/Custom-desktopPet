@@ -32,10 +32,17 @@ mac:
     - dmg
     - zip
   artifactName: ${productName}-${version}-mac-${arch}.${ext}
+  files:
+    - "!node_modules/onnxruntime-node/bin/napi-v6/linux/**"
+    - "!node_modules/onnxruntime-node/bin/napi-v6/win32/**"
 win:
   target:
     - nsis
     - portable
+  files:
+    - "!node_modules/onnxruntime-node/bin/napi-v6/darwin/**"
+    - "!node_modules/onnxruntime-node/bin/napi-v6/linux/**"
+    - "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**"
 nsis:
   oneClick: true
   perMachine: false
@@ -49,3 +56,7 @@ linux:
     - AppImage
   category: Utility
   artifactName: ${productName}-${version}-linux-${arch}.${ext}
+  files:
+    - "!node_modules/onnxruntime-node/bin/napi-v6/darwin/**"
+    - "!node_modules/onnxruntime-node/bin/napi-v6/win32/**"
+    - "!node_modules/onnxruntime-node/bin/napi-v6/linux/arm64/**"
