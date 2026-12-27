@@ -1,4 +1,5 @@
-import type { PetAnimation, PetPack } from '../../shared/types'
+import { DEFAULT_PET_SETTINGS } from '../../shared/constants'
+import type { PetAnimation, PetEnergy, PetPack, PetSettings } from '../../shared/types'
 import { ANIMATION_DURATIONS, buildPose, isOneShotState, type PetState } from '../shared/animation'
 import { createDefaultPack } from '../shared/imagePipeline'
 import { drawRig, loadPartImages } from '../shared/rigRuntime'
@@ -18,6 +19,19 @@ let loadToken = 0
 let dragging = false
 let interactive = false
 let bubbleTimer: number | undefined
+let petSettings: PetSettings = { ...DEFAULT_PET_SETTINGS }
+
+const ENERGY_PROFILE: Record<PetEnergy, { speed: number; walk: number; sleep: number; trick: number; rest: number }> = {
+  calm: { speed: 60, walk: 0.42, sleep: 0.3, trick: 0.08, rest: 1.5 },
+  normal: { speed: 86, walk: 0.5, sleep: 0.12, trick: 0.22, rest: 1 },
+  playful: { speed: 112, walk: 0.44, sleep: 0.04, trick: 0.42, rest: 0.65 }
+}
+
+const ENERGY_LINES: Record<PetEnergy, string> = {
+  calm: '安静模式。',
+  normal: '正常模式。',
+  playful: '活泼模式！'
+}
 
 const TRICKS: PetAnimation[] = [
   'wave',
@@ -62,14 +76,21 @@ class PetActor {
   floorY: number
   boundsWidth: number
   boundsHeight: number
-  autoWander = true
+  settings: PetSettings
   nextDecision = 1.2
   targetX: number
   dragOffset = { x: 0, y: 0 }
 
-  constructor(pack: PetPack, images: Map<string, HTMLImageElement>, width: number, height: number) {
+  constructor(
+    pack: PetPack,
+    images: Map<string, HTMLImageElement>,
+    width: number,
+    height: number,
+    settings: PetSettings
+  ) {
     this.pack = pack
     this.images = images
+    this.settings = { ...settings }
     this.boundsWidth = width
     this.boundsHeight = height
     this.scale = Math.min(0.95, Math.max(0.7, height / 1050))
@@ -110,8 +131,18 @@ class PetActor {
     this.facing = 1
     this.state = 'idle'
     this.stateTime = 0
-    this.autoWander = true
     this.nextDecision = 1.2
+  }
+
+  applySettings(next: PetSettings): void {
+    this.settings = { ...next }
+    if (!next.autoWander && this.state === 'walk') {
+      this.state = 'idle'
+      this.stateTime = 0
+    }
+    if (!next.allowSleep && this.state === 'sleep') {
+      this.play('stretch')
+    }
   }
 
   play(animation: PetAnimation | 'react'): void {
@@ -144,8 +175,10 @@ class PetActor {
   }
 
   private decide(): void {
+    const profile = ENERGY_PROFILE[this.settings.energy]
+    const sleepChance = this.settings.allowSleep ? profile.sleep : 0
     const roll = Math.random()
-    if (roll < 0.5) {
+    if (roll < profile.walk) {
       const reach = Math.min(520, this.boundsWidth * 0.42)
       let target = this.x + (Math.random() * 2 - 1) * reach
       const margin = 70 * this.scale
@@ -157,15 +190,15 @@ class PetActor {
       this.facing = target >= this.x ? 1 : -1
       this.state = 'walk'
       this.stateTime = 0
-    } else if (roll < 0.62) {
+    } else if (roll < profile.walk + sleepChance) {
       this.state = 'sleep'
       this.stateTime = 0
-    } else if (roll < 0.84) {
+    } else if (roll < profile.walk + sleepChance + profile.trick) {
       this.play(pickOne(TRICKS))
     } else {
       this.state = 'idle'
       this.stateTime = 0
-      this.nextDecision = 1.0 + Math.random() * 2.0
+      this.nextDecision = (1.0 + Math.random() * 2.0) * profile.rest
     }
   }
 
@@ -208,7 +241,8 @@ class PetActor {
       if (this.stateTime > duration) {
         this.state = 'idle'
         this.stateTime = 0
-        this.nextDecision = 0.8 + Math.random() * 1.8
+        this.nextDecision =
+          (0.8 + Math.random() * 1.8) * ENERGY_PROFILE[this.settings.energy].rest
       }
       return
     }
@@ -221,7 +255,7 @@ class PetActor {
     }
 
     if (this.state === 'walk') {
-      if (!this.autoWander) {
+      if (!this.settings.autoWander) {
         this.state = 'idle'
         this.stateTime = 0
         return
@@ -231,16 +265,17 @@ class PetActor {
         this.x = this.targetX
         this.state = 'idle'
         this.stateTime = 0
-        this.nextDecision = 0.8 + Math.random() * 2.0
+        this.nextDecision =
+          (0.8 + Math.random() * 2.0) * ENERGY_PROFILE[this.settings.energy].rest
         return
       }
       const direction = Math.sign(delta)
       this.facing = direction
-      this.x += direction * 86 * dt
+      this.x += direction * ENERGY_PROFILE[this.settings.energy].speed * dt
       return
     }
 
-    if (this.state === 'idle' && this.autoWander && this.stateTime > this.nextDecision) {
+    if (this.state === 'idle' && this.settings.autoWander && this.stateTime > this.nextDecision) {
       this.decide()
     }
   }
@@ -300,7 +335,7 @@ async function loadPack(pack: PetPack): Promise<void> {
   const token = ++loadToken
   const images = await loadPartImages(pack)
   if (token !== loadToken) return
-  actor = new PetActor(pack, images, viewWidth, viewHeight)
+  actor = new PetActor(pack, images, viewWidth, viewHeight, petSettings)
   dragging = false
   pendingDrag = null
   setInteractive(false)
@@ -417,12 +452,20 @@ window.petApi.onPetCommand((command) => {
     actor.reset()
     showBubble('回家了。')
   } else if (command.type === 'toggle-wander') {
-    actor.autoWander = !actor.autoWander
-    if (!actor.autoWander && actor.state === 'walk') {
-      actor.state = 'idle'
-      actor.stateTime = 0
+    const next = { ...petSettings, autoWander: !petSettings.autoWander }
+    petSettings = next
+    actor.applySettings(next)
+    showBubble(next.autoWander ? '继续游荡。' : '原地待命。')
+    void window.petApi.updatePetSettings({ autoWander: next.autoWander })
+  } else if (command.type === 'settings') {
+    const prev = petSettings
+    petSettings = { ...command.settings }
+    actor.applySettings(petSettings)
+    if (prev.autoWander !== petSettings.autoWander) {
+      showBubble(petSettings.autoWander ? '继续游荡。' : '原地待命。')
+    } else if (prev.energy !== petSettings.energy) {
+      showBubble(ENERGY_LINES[petSettings.energy])
     }
-    showBubble(actor.autoWander ? '继续游荡。' : '原地待命。')
   } else if (command.type === 'react') {
     actor.play('react')
   } else if (command.type === 'play') {
@@ -433,6 +476,11 @@ window.petApi.onPetCommand((command) => {
 })
 
 void (async () => {
+  try {
+    petSettings = await window.petApi.getPetSettings()
+  } catch {
+    petSettings = { ...DEFAULT_PET_SETTINGS }
+  }
   const active = await window.petApi.getActivePet()
   if (active) await loadPack(active)
   else await loadPack(createDefaultPack())

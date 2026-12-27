@@ -113,11 +113,22 @@ export type PetAnimation =
   | 'curious'
   | 'sneeze'
 
+export type PetEnergy = 'calm' | 'normal' | 'playful'
+
+export interface PetSettings {
+  /** Window opacity, clamped to 0.25 - 1. */
+  opacity: number
+  autoWander: boolean
+  allowSleep: boolean
+  energy: PetEnergy
+}
+
 export type PetCommand =
   | { type: 'reset' }
   | { type: 'toggle-wander' }
   | { type: 'react' }
   | { type: 'play'; animation: PetAnimation }
+  | { type: 'settings'; settings: PetSettings }
   | { type: 'toast'; text: string }
 
 export interface PetApi {
@@ -131,6 +142,8 @@ export interface PetApi {
   openStudio(): void
   quit(): void
   showPetMenu(): void
+  getPetSettings(): Promise<PetSettings>
+  updatePetSettings(patch: Partial<PetSettings>): Promise<PetSettings>
   getPathForFile(file: File): string
   importDroppedFile(filePath: string): Promise<ImportFileResult>
   undoLastImport(): Promise<UndoResult>

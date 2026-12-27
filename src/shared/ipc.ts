@@ -5,6 +5,8 @@ export const IPC = {
   petOpenStudio: 'pet:open-studio',
   petQuit: 'pet:quit',
   petShowMenu: 'pet:show-menu',
+  petSettingsGet: 'pet:settings-get',
+  petSettingsUpdate: 'pet:settings-update',
   petUpdated: 'pet:updated',
   petCommand: 'pet:command',
   petsGetActive: 'pets:get-active',

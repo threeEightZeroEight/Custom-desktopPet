@@ -8,19 +8,22 @@ import {
   nativeImage,
   screen,
   session,
-  shell
+  shell,
+  type MenuItemConstructorOptions
 } from 'electron'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, readdir, rm, stat, unlink, writeFile, copyFile } from 'node:fs/promises'
 import path from 'node:path'
 import { removeBackgroundBuffer } from './backgroundRemoval'
 import { IPC } from '../shared/ipc'
-import { MAX_MODEL_INPUT_BYTES } from '../shared/constants'
+import { DEFAULT_PET_SETTINGS, MAX_MODEL_INPUT_BYTES } from '../shared/constants'
 import type {
   Capabilities,
   ImportFileResult,
   PetCommand,
+  PetEnergy,
   PetPack,
+  PetSettings,
   PetSummary,
   RemoveBackgroundResult,
   SavePetResult,
@@ -37,6 +40,32 @@ let studioWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let isQuitting = false
 let lastImport: { source: string; dest: string } | null = null
+let petOpacity = DEFAULT_PET_SETTINGS.opacity
+
+interface AppSettings {
+  activePetId: string | null
+  petSettings: PetSettings
+}
+
+const PET_ENERGIES: PetEnergy[] = ['calm', 'normal', 'playful']
+
+function normalizePetSettings(input: unknown): PetSettings {
+  const raw = (input && typeof input === 'object' ? input : {}) as Partial<PetSettings>
+  const opacity =
+    typeof raw.opacity === 'number' && Number.isFinite(raw.opacity)
+      ? Math.min(1, Math.max(0.25, Math.round(raw.opacity * 100) / 100))
+      : DEFAULT_PET_SETTINGS.opacity
+  const energy: PetEnergy =
+    typeof raw.energy === 'string' && (PET_ENERGIES as string[]).includes(raw.energy)
+      ? raw.energy
+      : DEFAULT_PET_SETTINGS.energy
+  return {
+    opacity,
+    autoWander: typeof raw.autoWander === 'boolean' ? raw.autoWander : DEFAULT_PET_SETTINGS.autoWander,
+    allowSleep: typeof raw.allowSleep === 'boolean' ? raw.allowSleep : DEFAULT_PET_SETTINGS.allowSleep,
+    energy
+  }
+}
 
 function rendererDir(): string {
   return path.join(__dirname, '../renderer')
@@ -107,17 +136,55 @@ async function uniqueDestination(dir: string, fileName: string): Promise<string>
   return candidate
 }
 
-async function readSettings(): Promise<{ activePetId: string | null }> {
+async function readSettings(): Promise<AppSettings> {
   try {
-    const raw = JSON.parse(await readFile(settingsPath(), 'utf8')) as { activePetId?: unknown }
-    return { activePetId: typeof raw.activePetId === 'string' ? raw.activePetId : null }
+    const raw = JSON.parse(await readFile(settingsPath(), 'utf8')) as {
+      activePetId?: unknown
+      petSettings?: unknown
+    }
+    return {
+      activePetId: typeof raw.activePetId === 'string' ? raw.activePetId : null,
+      petSettings: normalizePetSettings(raw.petSettings)
+    }
   } catch {
-    return { activePetId: null }
+    return { activePetId: null, petSettings: { ...DEFAULT_PET_SETTINGS } }
   }
 }
 
-async function writeSettings(settings: { activePetId: string | null }): Promise<void> {
+async function writeSettings(settings: AppSettings): Promise<void> {
   await writeFile(settingsPath(), JSON.stringify(settings, null, 2), 'utf8')
+}
+
+async function updateSettings(patch: {
+  activePetId?: string | null
+  petSettings?: Partial<PetSettings>
+}): Promise<AppSettings> {
+  const current = await readSettings()
+  const next: AppSettings = {
+    activePetId: patch.activePetId !== undefined ? patch.activePetId : current.activePetId,
+    petSettings: patch.petSettings
+      ? normalizePetSettings({ ...current.petSettings, ...patch.petSettings })
+      : current.petSettings
+  }
+  await writeSettings(next)
+  return next
+}
+
+function applyPetOpacity(opacity: number): void {
+  petOpacity = opacity
+  if (!petWindow || petWindow.isDestroyed()) return
+  try {
+    petWindow.setOpacity(opacity)
+  } catch {
+    // Opacity is not supported on every platform; ignore and keep the setting.
+  }
+}
+
+async function updatePetSettings(patch: Partial<PetSettings>): Promise<PetSettings> {
+  const next = (await updateSettings({ petSettings: patch })).petSettings
+  applyPetOpacity(next.opacity)
+  sendPetCommand({ type: 'settings', settings: next })
+  return next
 }
 
 async function readPet(id: string): Promise<PetPack | null> {
@@ -161,7 +228,7 @@ async function getActivePet(): Promise<PetPack | null> {
   const summaries = await listPets()
   if (!summaries.length) return null
   const newest = await readPet(summaries[0].id)
-  if (newest) await writeSettings({ activePetId: newest.id })
+  if (newest) await updateSettings({ activePetId: newest.id })
   return newest
 }
 
@@ -188,7 +255,7 @@ async function savePet(pack: PetPack): Promise<SavePetResult> {
     await writeFile(path.join(dir, 'pet.json'), JSON.stringify(clean), 'utf8')
     const settings = await readSettings()
     if (!settings.activePetId || !(await readPet(settings.activePetId))) {
-      await writeSettings({ activePetId: id })
+      await updateSettings({ activePetId: id })
     }
     return { ok: true, id }
   } catch (error) {
@@ -200,7 +267,7 @@ async function activatePet(id: string): Promise<{ ok: boolean; error?: string }>
   try {
     const pack = await readPet(safeId(id))
     if (!pack) return { ok: false, error: '找不到这只宠物' }
-    await writeSettings({ activePetId: pack.id })
+    await updateSettings({ activePetId: pack.id })
     broadcastPet(pack)
     return { ok: true }
   } catch (error) {
@@ -218,7 +285,7 @@ async function deletePet(id: string): Promise<{ ok: boolean; error?: string }> {
     if (settings.activePetId === safe) {
       const remaining = await listPets()
       const next = remaining.length ? remaining[0].id : null
-      await writeSettings({ activePetId: next })
+      await updateSettings({ activePetId: next })
       broadcastPet(next ? await readPet(next) : null)
     }
     return { ok: true }
@@ -298,16 +365,90 @@ async function openInbox(): Promise<void> {
   await shell.openPath(inboxDir())
 }
 
-function showPetMenu(): void {
-  const menu = Menu.buildFromTemplate([
+const OPACITY_LEVELS = [1, 0.85, 0.7, 0.5, 0.3]
+
+async function showPetMenu(): Promise<void> {
+  const settings = (await readSettings()).petSettings
+  const changeSettings = async (patch: Partial<PetSettings>, toast?: string): Promise<void> => {
+    await updatePetSettings(patch)
+    if (toast) sendPetCommand({ type: 'toast', text: toast })
+  }
+  const template: MenuItemConstructorOptions[] = [
     { label: '打开工坊', click: () => openStudio() },
     {
-      label: '让它回家',
-      click: () => sendPetCommand({ type: 'reset' })
+      label: '让它表演',
+      submenu: [
+        { label: '挥手', click: () => sendPetCommand({ type: 'play', animation: 'wave' }) },
+        { label: '跳舞', click: () => sendPetCommand({ type: 'play', animation: 'dance' }) },
+        { label: '蹦一下', click: () => sendPetCommand({ type: 'play', animation: 'jump' }) },
+        { label: '转圈', click: () => sendPetCommand({ type: 'play', animation: 'spin' }) },
+        { label: '伸懒腰', click: () => sendPetCommand({ type: 'play', animation: 'stretch' }) },
+        { label: '东张西望', click: () => sendPetCommand({ type: 'play', animation: 'curious' }) },
+        { label: '打喷嚏', click: () => sendPetCommand({ type: 'play', animation: 'sneeze' }) }
+      ]
     },
     {
-      label: '暂停 / 继续游荡',
-      click: () => sendPetCommand({ type: 'toggle-wander' })
+      label: '宠物设置',
+      submenu: [
+        {
+          label: '行为',
+          submenu: [
+            {
+              label: '自动游荡',
+              type: 'checkbox',
+              checked: settings.autoWander,
+              click: () => void changeSettings({ autoWander: !settings.autoWander })
+            },
+            {
+              label: '允许打盹',
+              type: 'checkbox',
+              checked: settings.allowSleep,
+              click: () => void changeSettings({ allowSleep: !settings.allowSleep })
+            },
+            { type: 'separator' },
+            {
+              label: '性格',
+              submenu: [
+                {
+                  label: '安静',
+                  type: 'radio',
+                  checked: settings.energy === 'calm',
+                  click: () => void changeSettings({ energy: 'calm' })
+                },
+                {
+                  label: '正常',
+                  type: 'radio',
+                  checked: settings.energy === 'normal',
+                  click: () => void changeSettings({ energy: 'normal' })
+                },
+                {
+                  label: '活泼',
+                  type: 'radio',
+                  checked: settings.energy === 'playful',
+                  click: () => void changeSettings({ energy: 'playful' })
+                }
+              ]
+            }
+          ]
+        },
+        {
+          label: '透明度',
+          submenu: OPACITY_LEVELS.map((level) => ({
+            label: `${Math.round(level * 100)}%`,
+            type: 'radio' as const,
+            checked: Math.abs(settings.opacity - level) < 0.03,
+            click: () => void changeSettings({ opacity: level }, `透明度：${Math.round(level * 100)}%`)
+          }))
+        }
+      ]
+    },
+    {
+      label: '小游戏',
+      submenu: [
+        { label: '接住文件（敬请期待）', enabled: false },
+        { label: '猜拳（敬请期待）', enabled: false },
+        { label: '逗宠棒（敬请期待）', enabled: false }
+      ]
     },
     { type: 'separator' },
     {
@@ -329,9 +470,13 @@ function showPetMenu(): void {
       }
     },
     { type: 'separator' },
+    {
+      label: '让它回家',
+      click: () => sendPetCommand({ type: 'reset' })
+    },
     { label: '退出 PetStitch', click: () => app.quit() }
-  ])
-  menu.popup({ window: petWindow ?? undefined })
+  ]
+  Menu.buildFromTemplate(template).popup({ window: petWindow ?? undefined })
 }
 
 function createPetWindow(): void {
@@ -366,6 +511,7 @@ function createPetWindow(): void {
   })
   petWindow.setAlwaysOnTop(true, 'screen-saver')
   petWindow.setIgnoreMouseEvents(true, { forward: true })
+  applyPetOpacity(petOpacity)
   if (process.platform === 'darwin') {
     petWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   }
@@ -451,7 +597,12 @@ function createTray(): void {
       },
       {
         label: '暂停 / 继续游荡',
-        click: () => sendPetCommand({ type: 'toggle-wander' })
+        click: () => {
+          void (async () => {
+            const current = (await readSettings()).petSettings
+            await updatePetSettings({ autoWander: !current.autoWander })
+          })()
+        }
       },
       { type: 'separator' },
       {
@@ -504,7 +655,11 @@ function registerIpc(): void {
 
   ipcMain.on(IPC.petOpenStudio, () => openStudio())
   ipcMain.on(IPC.petQuit, () => app.quit())
-  ipcMain.on(IPC.petShowMenu, () => showPetMenu())
+  ipcMain.on(IPC.petShowMenu, () => void showPetMenu())
+  ipcMain.handle(IPC.petSettingsGet, async () => (await readSettings()).petSettings)
+  ipcMain.handle(IPC.petSettingsUpdate, (_event, patch: Partial<PetSettings>) =>
+    updatePetSettings(patch && typeof patch === 'object' ? patch : {})
+  )
 
   ipcMain.handle(IPC.petsGetActive, () => getActivePet())
   ipcMain.handle(IPC.petsList, () => listPets())
@@ -559,6 +714,8 @@ if (!gotLock) {
 
   app.whenReady().then(async () => {
     await ensureDirs()
+    const initialSettings = await readSettings()
+    petOpacity = initialSettings.petSettings.opacity
     session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
     session.defaultSession.setPermissionCheckHandler(() => false)
     registerIpc()

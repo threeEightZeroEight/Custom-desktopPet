@@ -6,6 +6,7 @@ import type {
   PetApi,
   PetCommand,
   PetPack,
+  PetSettings,
   PetSummary,
   RemoveBackgroundResult,
   SavePetResult,
@@ -23,6 +24,9 @@ const api: PetApi = {
   openStudio: () => ipcRenderer.send(IPC.petOpenStudio),
   quit: () => ipcRenderer.send(IPC.petQuit),
   showPetMenu: () => ipcRenderer.send(IPC.petShowMenu),
+  getPetSettings: () => ipcRenderer.invoke(IPC.petSettingsGet) as Promise<PetSettings>,
+  updatePetSettings: (patch) =>
+    ipcRenderer.invoke(IPC.petSettingsUpdate, patch) as Promise<PetSettings>,
   getPathForFile: (file) => {
     try {
       return webUtils.getPathForFile(file)
