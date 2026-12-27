@@ -104,10 +104,20 @@ export interface RemoveBackgroundResult {
   error?: string
 }
 
+export type PetAnimation =
+  | 'wave'
+  | 'dance'
+  | 'jump'
+  | 'spin'
+  | 'stretch'
+  | 'curious'
+  | 'sneeze'
+
 export type PetCommand =
   | { type: 'reset' }
   | { type: 'toggle-wander' }
   | { type: 'react' }
+  | { type: 'play'; animation: PetAnimation }
   | { type: 'toast'; text: string }
 
 export interface PetApi {

@@ -1,7 +1,22 @@
-import type { PetRig } from '../../shared/types'
+import type { PetAnimation, PetRig } from '../../shared/types'
 import type { BonePose, Pose } from './rigMath'
 
-export type PetState = 'idle' | 'walk' | 'fall' | 'drag' | 'react' | 'sleep'
+export type PetState = PetAnimation | 'idle' | 'walk' | 'fall' | 'drag' | 'react' | 'sleep'
+
+export const ANIMATION_DURATIONS: Record<PetAnimation | 'react', number> = {
+  wave: 1.9,
+  dance: 3.4,
+  jump: 0.9,
+  spin: 1.15,
+  stretch: 1.7,
+  curious: 2.3,
+  sneeze: 0.95,
+  react: 2.2
+}
+
+export function isOneShotState(state: PetState): boolean {
+  return state in ANIMATION_DURATIONS
+}
 
 function emptyPose(rig: PetRig): Pose {
   const pose: Pose = { bones: {}, slots: {} }
@@ -127,6 +142,132 @@ function applyClip(rig: PetRig, pose: Pose, state: PetState, time: number): void
     eyeL.sy = 0.12
     eyeR.sy = 0.12
     mouth.sy = 0.8
+    return
+  }
+
+  if (state === 'wave') {
+    root.dy = Math.sin(time * 4.2) * 1.6
+    torso.rot = Math.sin(time * 3.1) * 0.035
+    head.rot = Math.sin(time * 6.2) * 0.07
+    armR.rot = 2.05 + Math.sin(time * 11) * 0.38
+    armL.rot = -0.12 + Math.sin(time * 4.2) * 0.05
+    legL.rot = 0.04
+    legR.rot = -0.04
+    eyeL.sy = 1
+    eyeR.sy = 1
+    mouth.sy = 1.35
+    mouth.sx = 1.1
+    return
+  }
+
+  if (state === 'dance') {
+    const phase = time * 7.5
+    const sway = Math.sin(phase)
+    root.dy = -Math.abs(sway) * 4
+    root.dx = Math.sin(phase * 0.5) * 7
+    root.rot = Math.sin(phase * 0.5) * 0.06
+    torso.rot = sway * 0.12
+    head.rot = -sway * 0.11
+    armL.rot = -1.75 + sway * 0.55
+    armR.rot = 1.75 + sway * 0.55
+    legL.rot = sway * 0.32
+    legR.rot = -sway * 0.32
+    eyeL.sy = 0.8 + Math.abs(sway) * 0.2
+    eyeR.sy = 0.8 + Math.abs(sway) * 0.2
+    mouth.sy = 1.2
+    return
+  }
+
+  if (state === 'jump') {
+    const k = Math.sin(Math.min(1, time / ANIMATION_DURATIONS.jump) * Math.PI)
+    root.dy = -k * 46
+    root.sy = 1 + k * 0.06
+    root.sx = 1 - k * 0.03
+    armL.rot = -1.9 * k
+    armR.rot = 1.9 * k
+    legL.rot = 0.38 * k
+    legR.rot = -0.38 * k
+    head.dy = -k * 5
+    eyeL.sy = 1 + k * 0.25
+    eyeR.sy = 1 + k * 0.25
+    mouth.sy = 1 + k * 0.9
+    mouth.sx = 1 + k * 0.15
+    return
+  }
+
+  if (state === 'spin') {
+    const p = Math.min(1, time / ANIMATION_DURATIONS.spin)
+    const eased = p * p * (3 - 2 * p)
+    root.rot = eased * Math.PI * 2
+    root.dy = -Math.sin(p * Math.PI) * 22
+    armL.rot = -1.05
+    armR.rot = 1.05
+    legL.rot = 0.12
+    legR.rot = -0.12
+    eyeL.sy = 1.15
+    eyeR.sy = 1.15
+    mouth.sy = 1.25
+    return
+  }
+
+  if (state === 'stretch') {
+    const k = Math.sin(Math.min(1, time / ANIMATION_DURATIONS.stretch) * Math.PI)
+    root.dy = -k * 5
+    torso.sy = 1 + k * 0.09
+    head.dy = -k * 4
+    head.rot = -0.08 * k
+    armL.rot = -2.3 * k
+    armR.rot = 2.3 * k
+    legL.rot = 0.05 * k
+    legR.rot = -0.05 * k
+    eyeL.sy = 1 - k * 0.72
+    eyeR.sy = 1 - k * 0.72
+    mouth.sy = 1 + k * 1.1
+    mouth.sx = 1 - k * 0.15
+    return
+  }
+
+  if (state === 'curious') {
+    const look = Math.sin(time * 2.4)
+    head.rot = look * 0.34
+    head.dx = look * 5
+    torso.rot = Math.sin(time * 1.5) * 0.07
+    root.dy = Math.sin(time * 3.2) * 1.8
+    armL.rot = 0.1 + Math.sin(time * 2.4) * 0.08
+    armR.rot = -0.1 - Math.sin(time * 2.4) * 0.08
+    eyeL.sy = 1.15
+    eyeR.sy = 1.15
+    mouth.sy = 0.85
+    return
+  }
+
+  if (state === 'sneeze') {
+    if (time < 0.55) {
+      const k = time / 0.55
+      head.rot = -0.22 * k
+      head.dy = -4 * k
+      torso.rot = -0.06 * k
+      eyeL.sy = 1 - 0.8 * k
+      eyeR.sy = 1 - 0.8 * k
+      mouth.sy = 0.9 - 0.25 * k
+      armL.rot = 0.25 * k
+      armR.rot = -0.25 * k
+    } else {
+      const k = Math.max(0, 1 - (time - 0.55) / 0.4)
+      root.dx = Math.sin(time * 70) * k * 3.5
+      head.rot = 0.3 * k
+      head.dy = 7 * k
+      torso.rot = 0.1 * k
+      armL.rot = -1.0 * k
+      armR.rot = 1.0 * k
+      legL.rot = 0.18 * k
+      legR.rot = -0.18 * k
+      eyeL.sy = 1 + 0.35 * k
+      eyeR.sy = 1 + 0.35 * k
+      mouth.sy = 1 + 0.9 * k
+      mouth.sx = 1 + 0.35 * k
+    }
+    return
   }
 }
 

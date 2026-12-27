@@ -1,5 +1,5 @@
-import type { PetPack } from '../../shared/types'
-import { buildPose, type PetState } from '../shared/animation'
+import type { PetAnimation, PetPack } from '../../shared/types'
+import { ANIMATION_DURATIONS, buildPose, isOneShotState, type PetState } from '../shared/animation'
 import { createDefaultPack } from '../shared/imagePipeline'
 import { drawRig, loadPartImages } from '../shared/rigRuntime'
 
@@ -19,6 +19,34 @@ let dragging = false
 let interactive = false
 let bubbleTimer: number | undefined
 
+const TRICKS: PetAnimation[] = [
+  'wave',
+  'wave',
+  'curious',
+  'curious',
+  'jump',
+  'jump',
+  'sneeze',
+  'spin',
+  'dance',
+  'stretch'
+]
+
+const CLICK_LINES = [
+  '摸头可以，别揪脸。',
+  '在呢在呢。',
+  '今天也很抽象。',
+  '再点就要收费了。',
+  '别戳了，骨头是拼的。',
+  '嗨。'
+]
+
+const DRAG_LINES = ['放我下来！', '拎哪儿去？', '晕了晕了。', '轻点，骨头是拼的。']
+
+function pickOne<T>(list: T[]): T {
+  return list[Math.floor(Math.random() * list.length)]
+}
+
 class PetActor {
   pack: PetPack
   images: Map<string, HTMLImageElement>
@@ -37,7 +65,6 @@ class PetActor {
   autoWander = true
   nextDecision = 1.2
   targetX: number
-  reactDuration = 2.2
   dragOffset = { x: 0, y: 0 }
 
   constructor(pack: PetPack, images: Map<string, HTMLImageElement>, width: number, height: number) {
@@ -87,6 +114,13 @@ class PetActor {
     this.nextDecision = 1.2
   }
 
+  play(animation: PetAnimation | 'react'): void {
+    this.state = animation
+    this.stateTime = 0
+    this.vx = 0
+    this.vy = 0
+  }
+
   startDrag(pointerX: number, pointerY: number): void {
     this.state = 'drag'
     this.stateTime = 0
@@ -109,15 +143,9 @@ class PetActor {
     this.vx = 0
   }
 
-  react(): void {
-    this.state = 'react'
-    this.stateTime = 0
-    this.reactDuration = 2.2
-  }
-
   private decide(): void {
     const roll = Math.random()
-    if (roll < 0.62) {
+    if (roll < 0.5) {
       const reach = Math.min(520, this.boundsWidth * 0.42)
       let target = this.x + (Math.random() * 2 - 1) * reach
       const margin = 70 * this.scale
@@ -129,9 +157,11 @@ class PetActor {
       this.facing = target >= this.x ? 1 : -1
       this.state = 'walk'
       this.stateTime = 0
-    } else if (roll < 0.78) {
+    } else if (roll < 0.62) {
       this.state = 'sleep'
       this.stateTime = 0
+    } else if (roll < 0.84) {
+      this.play(pickOne(TRICKS))
     } else {
       this.state = 'idle'
       this.stateTime = 0
@@ -173,20 +203,19 @@ class PetActor {
       return
     }
 
-    if (this.state === 'react') {
-      if (this.stateTime > this.reactDuration) {
+    if (isOneShotState(this.state)) {
+      const duration = ANIMATION_DURATIONS[this.state as PetAnimation | 'react'] ?? 2
+      if (this.stateTime > duration) {
         this.state = 'idle'
         this.stateTime = 0
-        this.nextDecision = 1.2
+        this.nextDecision = 0.8 + Math.random() * 1.8
       }
       return
     }
 
     if (this.state === 'sleep') {
       if (this.stateTime > 6 + Math.random() * 4) {
-        this.state = 'idle'
-        this.stateTime = 0
-        this.nextDecision = 1.0
+        this.play('stretch')
       }
       return
     }
@@ -220,7 +249,7 @@ class PetActor {
     const pose = buildPose(
       this.pack.rig,
       this.state,
-      this.state === 'react' ? this.stateTime : this.clock,
+      isOneShotState(this.state) ? this.stateTime : this.clock,
       this.pack.rig.abstractLevel
     )
     context.save()
@@ -273,8 +302,12 @@ async function loadPack(pack: PetPack): Promise<void> {
   if (token !== loadToken) return
   actor = new PetActor(pack, images, viewWidth, viewHeight)
   dragging = false
+  pendingDrag = null
   setInteractive(false)
 }
+
+let pendingDrag: { pointerId: number; startX: number; startY: number } | null = null
+let lastDragLine = 0
 
 window.addEventListener('resize', resize)
 resize()
@@ -284,27 +317,56 @@ window.addEventListener('pointermove', (event) => {
     actor.dragTo(event.clientX, event.clientY)
     return
   }
+  if (pendingDrag && actor && event.pointerId === pendingDrag.pointerId) {
+    const distance = Math.hypot(event.clientX - pendingDrag.startX, event.clientY - pendingDrag.startY)
+    if (distance > 7) {
+      const start = pendingDrag
+      pendingDrag = null
+      dragging = true
+      actor.startDrag(start.startX, start.startY)
+      setInteractive(true)
+      const now = performance.now()
+      if (now - lastDragLine > 6000) {
+        lastDragLine = now
+        showBubble(pickOne(DRAG_LINES), 2200)
+      }
+      actor.dragTo(event.clientX, event.clientY)
+    }
+    return
+  }
   setInteractive(isOverPet(event.clientX, event.clientY))
 })
 
 window.addEventListener('pointerdown', (event) => {
   if (event.button !== 0 || !actor) return
   if (!isOverPet(event.clientX, event.clientY)) return
-  dragging = true
-  actor.startDrag(event.clientX, event.clientY)
+  pendingDrag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY }
   setInteractive(true)
   event.preventDefault()
 })
 
-function finishDrag(event: PointerEvent): void {
-  if (!dragging || !actor) return
-  dragging = false
-  actor.endDrag()
-  setInteractive(isOverPet(event.clientX, event.clientY))
+function handlePetClick(): void {
+  if (!actor) return
+  actor.play(pickOne(['wave', 'jump', 'curious', 'spin']))
+  showBubble(pickOne(CLICK_LINES), 2600)
 }
 
-window.addEventListener('pointerup', finishDrag)
-window.addEventListener('pointercancel', finishDrag)
+function finishPointer(event: PointerEvent): void {
+  if (dragging && actor) {
+    dragging = false
+    actor.endDrag()
+    setInteractive(isOverPet(event.clientX, event.clientY))
+    return
+  }
+  if (pendingDrag && event.pointerId === pendingDrag.pointerId) {
+    pendingDrag = null
+    if (actor && isOverPet(event.clientX, event.clientY)) handlePetClick()
+    setInteractive(isOverPet(event.clientX, event.clientY))
+  }
+}
+
+window.addEventListener('pointerup', finishPointer)
+window.addEventListener('pointercancel', finishPointer)
 
 window.addEventListener('dblclick', (event) => {
   if (isOverPet(event.clientX, event.clientY)) window.petApi.openStudio()
@@ -338,9 +400,10 @@ window.addEventListener('drop', async (event) => {
   const result = await window.petApi.importDroppedFile(filePath)
   if (result.ok) {
     showBubble(`叼走了「${result.fileName ?? '文件'}」→ 宠物窝（右键可撤销）`)
-    actor.react()
+    actor.play('dance')
   } else {
     showBubble(`咬不动：${result.error ?? '未知原因'}`)
+    actor.play('sneeze')
   }
 })
 
@@ -361,7 +424,9 @@ window.petApi.onPetCommand((command) => {
     }
     showBubble(actor.autoWander ? '继续游荡。' : '原地待命。')
   } else if (command.type === 'react') {
-    actor.react()
+    actor.play('react')
+  } else if (command.type === 'play') {
+    actor.play(command.animation)
   } else if (command.type === 'toast') {
     showBubble(command.text)
   }
