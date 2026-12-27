@@ -20,6 +20,7 @@ export const PART_LABELS: Record<string, string> = {
 
 export const DEFAULT_PET_SETTINGS: PetSettings = {
   opacity: 1,
+  size: 1,
   autoWander: true,
   allowSleep: true,
   energy: 'normal'

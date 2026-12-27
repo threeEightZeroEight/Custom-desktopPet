@@ -118,6 +118,8 @@ export type PetEnergy = 'calm' | 'normal' | 'playful'
 export interface PetSettings {
   /** Window opacity, clamped to 0.25 - 1. */
   opacity: number
+  /** Size multiplier applied on top of the screen-based default scale, clamped to 0.5 - 1.6. */
+  size: number
   autoWander: boolean
   allowSleep: boolean
   energy: PetEnergy

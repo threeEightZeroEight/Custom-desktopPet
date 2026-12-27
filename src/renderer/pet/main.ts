@@ -72,6 +72,7 @@ class PetActor {
   state: PetState = 'idle'
   stateTime = 0
   clock = 0
+  baseScale: number
   scale: number
   floorY: number
   boundsWidth: number
@@ -93,7 +94,8 @@ class PetActor {
     this.settings = { ...settings }
     this.boundsWidth = width
     this.boundsHeight = height
-    this.scale = Math.min(0.95, Math.max(0.7, height / 1050))
+    this.baseScale = Math.min(0.95, Math.max(0.7, height / 1050))
+    this.scale = this.baseScale * this.settings.size
     this.floorY = height - 28
     this.x = width * 0.68
     this.y = this.floorY
@@ -117,7 +119,8 @@ class PetActor {
   setBounds(width: number, height: number): void {
     this.boundsWidth = width
     this.boundsHeight = height
-    this.scale = Math.min(0.95, Math.max(0.7, height / 1050))
+    this.baseScale = Math.min(0.95, Math.max(0.7, height / 1050))
+    this.scale = this.baseScale * this.settings.size
     this.floorY = height - 28
     this.x = Math.max(60 * this.scale, Math.min(width - 60 * this.scale, this.x))
     this.y = Math.min(this.y, this.floorY)
@@ -136,6 +139,9 @@ class PetActor {
 
   applySettings(next: PetSettings): void {
     this.settings = { ...next }
+    this.scale = this.baseScale * next.size
+    this.x = Math.max(60 * this.scale, Math.min(this.boundsWidth - 60 * this.scale, this.x))
+    this.y = Math.min(this.y, this.floorY)
     if (!next.autoWander && this.state === 'walk') {
       this.state = 'idle'
       this.stateTime = 0

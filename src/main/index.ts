@@ -55,12 +55,17 @@ function normalizePetSettings(input: unknown): PetSettings {
     typeof raw.opacity === 'number' && Number.isFinite(raw.opacity)
       ? Math.min(1, Math.max(0.25, Math.round(raw.opacity * 100) / 100))
       : DEFAULT_PET_SETTINGS.opacity
+  const size =
+    typeof raw.size === 'number' && Number.isFinite(raw.size)
+      ? Math.min(1.6, Math.max(0.5, Math.round(raw.size * 100) / 100))
+      : DEFAULT_PET_SETTINGS.size
   const energy: PetEnergy =
     typeof raw.energy === 'string' && (PET_ENERGIES as string[]).includes(raw.energy)
       ? raw.energy
       : DEFAULT_PET_SETTINGS.energy
   return {
     opacity,
+    size,
     autoWander: typeof raw.autoWander === 'boolean' ? raw.autoWander : DEFAULT_PET_SETTINGS.autoWander,
     allowSleep: typeof raw.allowSleep === 'boolean' ? raw.allowSleep : DEFAULT_PET_SETTINGS.allowSleep,
     energy
@@ -367,6 +372,14 @@ async function openInbox(): Promise<void> {
 
 const OPACITY_LEVELS = [1, 0.85, 0.7, 0.5, 0.3]
 
+const SIZE_LEVELS: Array<{ label: string; value: number }> = [
+  { label: '迷你', value: 0.7 },
+  { label: '小', value: 0.85 },
+  { label: '正常', value: 1 },
+  { label: '大', value: 1.2 },
+  { label: '巨大', value: 1.45 }
+]
+
 async function showPetMenu(): Promise<void> {
   const settings = (await readSettings()).petSettings
   const changeSettings = async (patch: Partial<PetSettings>, toast?: string): Promise<void> => {
@@ -430,6 +443,15 @@ async function showPetMenu(): Promise<void> {
               ]
             }
           ]
+        },
+        {
+          label: '大小',
+          submenu: SIZE_LEVELS.map((level) => ({
+            label: level.label,
+            type: 'radio' as const,
+            checked: Math.abs(settings.size - level.value) < 0.03,
+            click: () => void changeSettings({ size: level.value }, `大小：${level.label}`)
+          }))
         },
         {
           label: '透明度',
