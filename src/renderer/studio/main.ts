@@ -44,6 +44,7 @@ import {
   type SlotMove
 } from '../shared/rigEditing'
 import { drawRig, loadPartImages } from '../shared/rigRuntime'
+import { clampStretch } from '../shared/rigSkin'
 
 function el<T extends Element>(id: string): T {
   const node = document.getElementById(id)
@@ -132,6 +133,8 @@ const fitBarFill = el<HTMLDivElement>('fit-bar-fill')
 const notesList = el<HTMLUListElement>('notes-list')
 const abstractSlider = el<HTMLInputElement>('abstract-slider')
 const abstractValue = el<HTMLSpanElement>('abstract-value')
+const stretchSlider = el<HTMLInputElement>('stretch-slider')
+const stretchValue = el<HTMLSpanElement>('stretch-value')
 const petName = el<HTMLInputElement>('pet-name')
 const randomBtn = el<HTMLButtonElement>('random-btn')
 const saveBtn = el<HTMLButtonElement>('save-btn')
@@ -643,6 +646,9 @@ function updateReport(): void {
   const abstract = Math.max(0, Math.min(100, Math.round(currentPack.rig.abstractLevel)))
   abstractSlider.value = String(abstract)
   abstractValue.textContent = `${abstract}%`
+  const stretch = Math.round(clampStretch(currentPack.rig.stretch))
+  stretchSlider.value = String(stretch)
+  stretchValue.textContent = `${stretch}%`
   previewState.textContent = abstract >= 70 ? 'abstract' : 'idle'
   previewNote.textContent =
     abstract >= 70
@@ -2029,6 +2035,12 @@ abstractSlider.addEventListener('input', () => {
   if (!currentPack) return
   currentPack.rig.abstractLevel = Number(abstractSlider.value)
   updateReport()
+})
+
+stretchSlider.addEventListener('input', () => {
+  if (!currentPack) return
+  currentPack.rig.stretch = Number(stretchSlider.value)
+  stretchValue.textContent = `${stretchSlider.value}%`
 })
 
 randomBtn.addEventListener('click', () => {

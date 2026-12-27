@@ -1173,6 +1173,7 @@ export function buildRigFromParts(
     slots,
     fitScore,
     abstractLevel: fitScore < 60 ? 55 : 12,
+    stretch: 100,
     notes
   }
 }
@@ -1412,6 +1413,7 @@ export function createDefaultPack(): PetPack {
       slots,
       fitScore: 100,
       abstractLevel: 0,
+      stretch: 100,
       notes: ['内置示例宠物，上传一张图可以替换它']
     }
   }

@@ -55,6 +55,8 @@ export interface PetRig {
   slots: RigSlot[]
   fitScore: number
   abstractLevel: number
+  /** Joint stretch amount, 0 (rigid cutout) to 100 (rubber sheet). Defaults to 100. */
+  stretch?: number
   notes: string[]
 }
 

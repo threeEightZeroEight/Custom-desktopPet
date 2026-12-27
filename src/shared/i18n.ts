@@ -99,6 +99,8 @@ const zh = {
   'studio.fitLabel': '适配度',
   'studio.abstract': '抽象度',
   'studio.abstractHint': '0 = 尽力正常，100 = 彻底放生',
+  'studio.stretch': '连体拉伸',
+  'studio.stretchHint': '0 = 各动各的，100 = 关节像橡皮一样拉长',
   'studio.petName': '宠物名字',
   'studio.petNamePlaceholder': '给它起个名字',
   'studio.randomBtn': '随机重组',
@@ -149,7 +151,7 @@ const zh = {
     '支持 PNG / JPG / WebP，单张不超过 10MB。去背、拆件、绑骨全部在本机完成，图片不会上传。',
   'tutorial.s2.title': '拆件与绑骨',
   'tutorial.s2.body':
-    '系统会自动识别头、躯干、四肢和五官并绑到骨骼上。点拆件结果里的任意部位，可以改名、换骨骼、调偏移旋转缩放和层级；也可以手动切图替换或新增部位，手动切图支持矩形、钢笔和套索，眼睛和嘴也能单独切出来。拖「抽象度」滑块，看它从正常逐渐失控。',
+    '系统会自动识别头、躯干、四肢和五官并绑到骨骼上。点拆件结果里的任意部位，可以改名、换骨骼、调偏移旋转缩放和层级；也可以手动切图替换或新增部位，手动切图支持矩形、钢笔和套索，眼睛和嘴也能单独切出来。拖「抽象度」滑块看它从正常逐渐失控，拖「连体拉伸」滑块让关节像橡皮一样拉长或各动各的。',
   'tutorial.s3.title': '保存并召唤',
   'tutorial.s3.body':
     '起个名字，点「保存并召唤」，宠物就会出现在桌面上。左侧边栏可以切换或删除多只宠物。',
@@ -398,6 +400,8 @@ const en: Record<MessageKey, string> = {
   'studio.fitLabel': 'Fit score',
   'studio.abstract': 'Abstractness',
   'studio.abstractHint': '0 = try to behave, 100 = fully feral',
+  'studio.stretch': 'Stretch',
+  'studio.stretchHint': '0 = parts move on their own, 100 = joints stretch like rubber',
   'studio.petName': 'Pet name',
   'studio.petNamePlaceholder': 'Name your pet',
   'studio.randomBtn': 'Shuffle parts',
@@ -450,7 +454,7 @@ const en: Record<MessageKey, string> = {
     'PNG, JPG or WebP up to 10 MB. Cutout, part split and rigging all run on this device - nothing is uploaded.',
   'tutorial.s2.title': 'Split and rig',
   'tutorial.s2.body':
-    'The app detects head, torso, limbs and facial features and binds them to a rig. Click any part in the Parts dock to rename it, change its bone, tweak offset, rotation, scale and layer order - or slice a replacement or an extra part by hand with the box, pen or lasso tool, eyes and mouth included. Drag the Abstractness slider to watch it go from normal to unhinged.',
+    'The app detects head, torso, limbs and facial features and binds them to a rig. Click any part in the Parts dock to rename it, change its bone, tweak offset, rotation, scale and layer order - or slice a replacement or an extra part by hand with the box, pen or lasso tool, eyes and mouth included. Drag the Abstractness slider to watch it go from normal to unhinged, and the Stretch slider to let joints stretch like rubber or move on their own.',
   'tutorial.s3.title': 'Save and summon',
   'tutorial.s3.body':
     'Give it a name and hit Save & summon. The pet appears on your desktop; switch or delete pets from the left sidebar.',
