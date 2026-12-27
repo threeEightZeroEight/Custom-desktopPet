@@ -124,6 +124,12 @@ const tutorialBtn = el<HTMLButtonElement>('tutorial-btn')
 const langBtn = el<HTMLButtonElement>('lang-btn')
 const tutorialOverlay = el<HTMLDivElement>('tutorial')
 const tutorialClose = el<HTMLButtonElement>('tutorial-close')
+const layoutEl = el<HTMLDivElement>('layout')
+const sidebarEl = el<HTMLElement>('sidebar')
+const resizeSidebar = el<HTMLDivElement>('resize-sidebar')
+const resizeReport = el<HTMLDivElement>('resize-report')
+const resizeParts = el<HTMLDivElement>('resize-parts')
+const sourceResize = el<HTMLDivElement>('source-resize')
 
 type PanelId = 'preview' | 'source' | 'parts' | 'report'
 
@@ -168,6 +174,36 @@ interface SliceSession {
 
 let sliceSession: SliceSession | null = null
 
+interface LayoutPrefs {
+  sidebarW?: number
+  reportW?: number
+  partsH?: number
+  sourceW?: number
+  sourceH?: number
+}
+
+type ResizeKind = 'sidebar' | 'report' | 'parts'
+
+interface ResizeDrag {
+  kind: ResizeKind
+  pointerId: number
+  startX: number
+  startY: number
+  startSize: number
+}
+
+const LAYOUT_STORAGE_KEY = 'petstitch.studio.layout.v1'
+
+let layoutPrefs: LayoutPrefs = loadLayoutPrefs()
+let resizeState: ResizeDrag | null = null
+let sourceResizeState: {
+  pointerId: number
+  startX: number
+  startY: number
+  startW: number
+  startH: number
+} | null = null
+
 function tr(key: MessageKey, vars?: Record<string, string | number>): string {
   return translate(lang, key, vars)
 }
@@ -183,6 +219,287 @@ function setWorkingKey(key: MessageKey): void {
   workingKey = key
   workingTitle.textContent = tr(key)
 }
+
+/* ---------- 面板尺寸记忆与缩放 ---------- */
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), Math.max(min, max))
+}
+
+function loadLayoutPrefs(): LayoutPrefs {
+  try {
+    const raw = window.localStorage.getItem(LAYOUT_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const prefs: LayoutPrefs = {}
+    for (const key of ['sidebarW', 'reportW', 'partsH', 'sourceW', 'sourceH'] as const) {
+      const value = parsed?.[key]
+      if (typeof value === 'number' && Number.isFinite(value) && value > 0) prefs[key] = value
+    }
+    return prefs
+  } catch {
+    return {}
+  }
+}
+
+function saveLayoutPrefs(): void {
+  try {
+    window.localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(layoutPrefs))
+  } catch {
+    // Storage may be unavailable; the layout still works for this session.
+  }
+}
+
+function applyLayoutVars(): void {
+  if (layoutPrefs.sidebarW !== undefined) {
+    layoutEl.style.setProperty('--sidebar-w', `${layoutPrefs.sidebarW}px`)
+  } else {
+    layoutEl.style.removeProperty('--sidebar-w')
+  }
+  if (layoutPrefs.reportW !== undefined) {
+    workbench.style.setProperty('--report-w', `${layoutPrefs.reportW}px`)
+  } else {
+    workbench.style.removeProperty('--report-w')
+  }
+  if (layoutPrefs.partsH !== undefined) {
+    const editing = workbench.classList.contains('part-editing')
+    const height = editing ? Math.max(layoutPrefs.partsH, 332) : layoutPrefs.partsH
+    workbench.style.setProperty('--parts-h', `${height}px`)
+  } else {
+    workbench.style.removeProperty('--parts-h')
+  }
+  if (layoutPrefs.sourceW !== undefined) {
+    sourceWindow.style.width = `${layoutPrefs.sourceW}px`
+  } else {
+    sourceWindow.style.width = ''
+  }
+  const sourceBox = sourcePreview.parentElement
+  if (sourceBox) {
+    if (layoutPrefs.sourceH !== undefined) sourceBox.style.height = `${layoutPrefs.sourceH}px`
+    else sourceBox.style.height = ''
+  }
+}
+
+function clampLayoutPrefs(): void {
+  if (layoutPrefs.sidebarW !== undefined) {
+    layoutPrefs.sidebarW = Math.round(
+      clamp(layoutPrefs.sidebarW, 168, Math.min(380, window.innerWidth * 0.4))
+    )
+  }
+  if (!workbench.classList.contains('hidden') && workbench.clientWidth > 0) {
+    if (layoutPrefs.reportW !== undefined) {
+      const maxReport = Math.min(540, Math.max(236, workbench.clientWidth - 340))
+      layoutPrefs.reportW = Math.round(clamp(layoutPrefs.reportW, 236, maxReport))
+    }
+    if (layoutPrefs.partsH !== undefined) {
+      const editing = workbench.classList.contains('part-editing')
+      const minParts = editing ? 332 : 140
+      const maxParts = Math.max(minParts, Math.min(640, workbench.clientHeight - 230))
+      layoutPrefs.partsH = Math.round(clamp(layoutPrefs.partsH, minParts, maxParts))
+    }
+  }
+  if (layoutPrefs.sourceW !== undefined) {
+    layoutPrefs.sourceW = Math.round(clamp(layoutPrefs.sourceW, 150, 460))
+  }
+  if (layoutPrefs.sourceH !== undefined) {
+    layoutPrefs.sourceH = Math.round(clamp(layoutPrefs.sourceH, 90, 420))
+  }
+  applyLayoutVars()
+}
+
+const resizeHandles: Record<ResizeKind, HTMLDivElement> = {
+  sidebar: resizeSidebar,
+  report: resizeReport,
+  parts: resizeParts
+}
+
+function resizeBounds(kind: ResizeKind): { min: number; max: number } {
+  if (kind === 'sidebar') {
+    return { min: 168, max: Math.min(380, window.innerWidth * 0.4) }
+  }
+  if (kind === 'report') {
+    return { min: 236, max: Math.min(540, Math.max(236, workbench.clientWidth - 340)) }
+  }
+  const editing = workbench.classList.contains('part-editing')
+  const min = editing ? 332 : 140
+  return { min, max: Math.max(min, Math.min(640, workbench.clientHeight - 230)) }
+}
+
+function currentResizeSize(kind: ResizeKind): number {
+  if (kind === 'sidebar') return sidebarEl.getBoundingClientRect().width
+  if (kind === 'report') return reportPanel.getBoundingClientRect().width
+  return partsPanel.getBoundingClientRect().height
+}
+
+function setResizePref(kind: ResizeKind, value: number): void {
+  const bounds = resizeBounds(kind)
+  const next = Math.round(clamp(value, bounds.min, bounds.max))
+  if (kind === 'sidebar') layoutPrefs.sidebarW = next
+  else if (kind === 'report') layoutPrefs.reportW = next
+  else layoutPrefs.partsH = next
+  applyLayoutVars()
+}
+
+function clearResizePref(kind: ResizeKind): void {
+  if (kind === 'sidebar') delete layoutPrefs.sidebarW
+  else if (kind === 'report') delete layoutPrefs.reportW
+  else delete layoutPrefs.partsH
+  applyLayoutVars()
+  saveLayoutPrefs()
+}
+
+function beginResize(kind: ResizeKind, event: PointerEvent): void {
+  if (event.button !== 0) return
+  event.preventDefault()
+  const handle = resizeHandles[kind]
+  resizeState = {
+    kind,
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    startSize: currentResizeSize(kind)
+  }
+  handle.classList.add('dragging')
+  try {
+    handle.setPointerCapture(event.pointerId)
+  } catch {
+    // Window-level listeners still track the drag if capture is unavailable.
+  }
+  document.body.classList.add(kind === 'parts' ? 'is-resizing-row' : 'is-resizing-col')
+}
+
+function updateResize(event: PointerEvent): void {
+  if (!resizeState || event.pointerId !== resizeState.pointerId) return
+  const { kind, startX, startY, startSize } = resizeState
+  if (kind === 'sidebar') {
+    setResizePref('sidebar', startSize + (event.clientX - startX))
+  } else if (kind === 'report') {
+    setResizePref('report', startSize - (event.clientX - startX))
+  } else {
+    setResizePref('parts', startSize - (event.clientY - startY))
+    clampSourceWindow()
+  }
+}
+
+function endResize(event: PointerEvent): void {
+  if (!resizeState || event.pointerId !== resizeState.pointerId) return
+  const handle = resizeHandles[resizeState.kind]
+  handle.classList.remove('dragging')
+  try {
+    handle.releasePointerCapture(event.pointerId)
+  } catch {
+    // Ignore if capture was already released.
+  }
+  resizeState = null
+  document.body.classList.remove('is-resizing-col', 'is-resizing-row')
+  saveLayoutPrefs()
+}
+
+function nudgeResize(kind: ResizeKind, delta: number): void {
+  setResizePref(kind, currentResizeSize(kind) + delta)
+  saveLayoutPrefs()
+}
+
+for (const kind of Object.keys(resizeHandles) as ResizeKind[]) {
+  const handle = resizeHandles[kind]
+  handle.addEventListener('pointerdown', (event) => beginResize(kind, event))
+  handle.addEventListener('dblclick', () => clearResizePref(kind))
+  handle.addEventListener('keydown', (event) => {
+    const step = event.shiftKey ? 40 : 16
+    let delta = 0
+    if (kind === 'parts') {
+      if (event.key === 'ArrowUp') delta = step
+      else if (event.key === 'ArrowDown') delta = -step
+    } else if (kind === 'sidebar') {
+      if (event.key === 'ArrowLeft') delta = -step
+      else if (event.key === 'ArrowRight') delta = step
+    } else {
+      if (event.key === 'ArrowLeft') delta = step
+      else if (event.key === 'ArrowRight') delta = -step
+    }
+    if (!delta) return
+    event.preventDefault()
+    nudgeResize(kind, delta)
+  })
+}
+
+window.addEventListener('pointermove', updateResize)
+window.addEventListener('pointerup', endResize)
+window.addEventListener('pointercancel', endResize)
+
+sourceResize.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0) return
+  event.preventDefault()
+  event.stopPropagation()
+  const box = sourcePreview.parentElement
+  if (!box) return
+  sourceResizeState = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    startW: sourceWindow.offsetWidth,
+    startH: box.offsetHeight
+  }
+  sourceResize.classList.add('dragging')
+  try {
+    sourceResize.setPointerCapture(event.pointerId)
+  } catch {
+    // Window-level listeners still track the drag if capture is unavailable.
+  }
+  document.body.classList.add('is-resizing-source')
+})
+
+window.addEventListener('pointermove', (event) => {
+  if (!sourceResizeState || event.pointerId !== sourceResizeState.pointerId) return
+  const area = previewArea.getBoundingClientRect()
+  const rect = sourceWindow.getBoundingClientRect()
+  const maxW = Math.max(150, Math.min(460, area.width - (rect.left - area.left) - 6))
+  const maxH = Math.max(90, Math.min(420, area.height - (rect.top - area.top) - 44))
+  layoutPrefs.sourceW = Math.round(
+    clamp(sourceResizeState.startW + (event.clientX - sourceResizeState.startX), 150, maxW)
+  )
+  layoutPrefs.sourceH = Math.round(
+    clamp(sourceResizeState.startH + (event.clientY - sourceResizeState.startY), 90, maxH)
+  )
+  applyLayoutVars()
+})
+
+function endSourceResize(event: PointerEvent): void {
+  if (!sourceResizeState || event.pointerId !== sourceResizeState.pointerId) return
+  sourceResizeState = null
+  sourceResize.classList.remove('dragging')
+  document.body.classList.remove('is-resizing-source')
+  try {
+    sourceResize.releasePointerCapture(event.pointerId)
+  } catch {
+    // Ignore if capture was already released.
+  }
+  saveLayoutPrefs()
+  clampSourceWindow()
+}
+
+window.addEventListener('pointerup', endSourceResize)
+window.addEventListener('pointercancel', endSourceResize)
+sourceResize.addEventListener('dblclick', (event) => {
+  event.stopPropagation()
+  delete layoutPrefs.sourceW
+  delete layoutPrefs.sourceH
+  applyLayoutVars()
+  saveLayoutPrefs()
+  clampSourceWindow()
+})
+
+window.addEventListener('blur', () => {
+  if (resizeState) endResize(new PointerEvent('pointercancel', { pointerId: resizeState.pointerId }))
+  if (sourceResizeState) {
+    endSourceResize(new PointerEvent('pointercancel', { pointerId: sourceResizeState.pointerId }))
+  }
+})
+
+window.addEventListener('resize', () => {
+  clampLayoutPrefs()
+  clampSourceWindow()
+})
 
 function refreshEngineBadge(): void {
   engineBadge.textContent =
@@ -394,6 +711,7 @@ function clearPartSelection(): void {
   selectedPartId = null
   workbench.classList.remove('part-editing')
   partEditor.classList.add('hidden')
+  applyLayoutVars()
 }
 
 function selectPart(partId: string): void {
@@ -402,6 +720,7 @@ function selectPart(partId: string): void {
   selectedPartId = partId
   workbench.classList.add('part-editing')
   partEditor.classList.remove('hidden')
+  applyLayoutVars()
   renderParts()
 }
 
@@ -861,6 +1180,7 @@ async function confirmSlice(): Promise<void> {
   selectedPartId = part.id
   workbench.classList.add('part-editing')
   partEditor.classList.remove('hidden')
+  applyLayoutVars()
   renderParts()
   showToast(tr('studio.toastSliceAdded', { name: partDisplayName(part, lang) }))
 }
@@ -1005,6 +1325,7 @@ async function setPack(pack: PetPack): Promise<void> {
   changeImageBtn.classList.remove('hidden')
   viewMenuWrap.classList.remove('hidden')
   working.classList.add('hidden')
+  clampLayoutPrefs()
   previewStart = performance.now()
   startPreviewLoop()
 }
@@ -1341,6 +1662,7 @@ async function init(): Promise<void> {
     applyLanguage('zh')
   }
 
+  clampLayoutPrefs()
   await refreshPetList()
   const active = await window.petApi.getActivePet()
   if (active) await setPack(active)

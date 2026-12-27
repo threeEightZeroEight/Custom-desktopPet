@@ -92,8 +92,8 @@
         </div>
       </header>
 
-      <div class="layout">
-        <aside class="sidebar">
+      <div id="layout" class="layout">
+        <aside id="sidebar" class="sidebar">
           <div class="sidebar-head">
             <h2 data-i18n="studio.myPets">我的宠物</h2>
             <span id="pet-count" class="count">0</span>
@@ -200,6 +200,14 @@
                 <div class="checker source-preview">
                   <img id="source-preview" data-i18n-alt="studio.sourceAlt" alt="上传的原图" draggable="false" />
                 </div>
+                <div
+                  id="source-resize"
+                  class="source-resize"
+                  data-i18n-title="studio.resizeSource"
+                  data-i18n-aria="studio.resizeSource"
+                  title="拖动调整原图浮窗大小，双击恢复默认"
+                  aria-label="拖动调整原图浮窗大小，双击恢复默认"
+                ></div>
               </section>
             </div>
 
@@ -361,8 +369,46 @@
                 <button id="save-btn" class="btn primary" type="button" data-i18n="studio.saveBtn">保存并召唤</button>
               </div>
             </aside>
+
+            <div
+              id="resize-report"
+              class="resizer resizer-col resizer-report"
+              role="separator"
+              aria-orientation="vertical"
+              tabindex="0"
+              data-resize="report"
+              data-i18n-title="studio.resizeReport"
+              data-i18n-aria="studio.resizeReport"
+              title="拖动调整体检报告宽度，双击恢复默认"
+              aria-label="拖动调整体检报告宽度，双击恢复默认"
+            ></div>
+            <div
+              id="resize-parts"
+              class="resizer resizer-row resizer-parts"
+              role="separator"
+              aria-orientation="horizontal"
+              tabindex="0"
+              data-resize="parts"
+              data-i18n-title="studio.resizeParts"
+              data-i18n-aria="studio.resizeParts"
+              title="拖动调整拆件结果高度，双击恢复默认"
+              aria-label="拖动调整拆件结果高度，双击恢复默认"
+            ></div>
           </section>
         </main>
+
+        <div
+          id="resize-sidebar"
+          class="resizer resizer-col resizer-sidebar"
+          role="separator"
+          aria-orientation="vertical"
+          tabindex="0"
+          data-resize="sidebar"
+          data-i18n-title="studio.resizeSidebar"
+          data-i18n-aria="studio.resizeSidebar"
+          title="拖动调整侧边栏宽度，双击恢复默认"
+          aria-label="拖动调整侧边栏宽度，双击恢复默认"
+        ></div>
       </div>
 
       <div id="toast" class="toast hidden" role="status"></div>

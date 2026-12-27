@@ -282,8 +282,10 @@ input:focus-visible,
 }
 
 .layout {
+  --sidebar-w: 228px;
+  position: relative;
   display: grid;
-  grid-template-columns: 228px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
   flex: 1 1 auto;
   min-height: 0;
 }
@@ -1242,7 +1244,7 @@ input:focus-visible,
 
 @media (max-width: 1080px) {
   .layout {
-    grid-template-columns: 200px minmax(0, 1fr);
+    --sidebar-w: 200px;
   }
 
   .workbench {
@@ -1881,4 +1883,131 @@ input:focus-visible,
   .part-editor-kicker {
     display: none;
   }
+}
+
+/* ---------- 面板缩放 ---------- */
+
+.resizer {
+  position: absolute;
+  z-index: 6;
+  outline: none;
+  touch-action: none;
+}
+
+.resizer-col {
+  width: 12px;
+  cursor: col-resize;
+}
+
+.resizer-row {
+  height: 12px;
+  cursor: row-resize;
+}
+
+.resizer::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 2px;
+  height: 18px;
+  background: var(--line-strong);
+  opacity: 0.65;
+  transform: translate(-50%, -50%);
+  transition: background 0.12s ease, opacity 0.12s ease, height 0.12s ease, width 0.12s ease;
+}
+
+.resizer-row::after {
+  width: 18px;
+  height: 2px;
+}
+
+.resizer:hover::after,
+.resizer:focus-visible::after,
+.resizer.dragging::after {
+  background: #fff;
+  opacity: 1;
+}
+
+.resizer-col:hover::after,
+.resizer-col:focus-visible::after,
+.resizer-col.dragging::after {
+  height: 30px;
+}
+
+.resizer-row:hover::after,
+.resizer-row:focus-visible::after,
+.resizer-row.dragging::after {
+  width: 30px;
+}
+
+.resizer-sidebar {
+  top: 0;
+  bottom: 0;
+  left: calc(var(--sidebar-w) - 6px);
+}
+
+.resizer-report {
+  top: 0;
+  bottom: 0;
+  right: calc(var(--report-w) + 1px);
+}
+
+.resizer-parts {
+  left: 0;
+  right: calc(var(--report-w) + 14px);
+  bottom: calc(var(--parts-h) + 1px);
+}
+
+.workbench.no-report .resizer-report {
+  display: none;
+}
+
+.workbench.no-report .resizer-parts {
+  right: 0;
+}
+
+.workbench.no-parts .resizer-parts {
+  display: none;
+}
+
+body.is-resizing-col,
+body.is-resizing-col * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+body.is-resizing-row,
+body.is-resizing-row * {
+  cursor: row-resize !important;
+  user-select: none !important;
+}
+
+.source-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  background: repeating-linear-gradient(135deg, transparent 0 3px, var(--line-strong) 3px 4px);
+  opacity: 0.7;
+  cursor: nwse-resize;
+  touch-action: none;
+  transition: opacity 0.12s ease;
+}
+
+.source-resize:hover {
+  opacity: 1;
+  background: repeating-linear-gradient(135deg, transparent 0 3px, #fff 3px 4px);
+}
+
+body.is-resizing-source,
+body.is-resizing-source * {
+  cursor: nwse-resize !important;
+  user-select: none !important;
+}
+
+.source-resize.dragging {
+  opacity: 1;
+  background: repeating-linear-gradient(135deg, transparent 0 3px, #fff 3px 4px);
 }
