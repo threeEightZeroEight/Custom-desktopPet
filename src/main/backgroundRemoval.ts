@@ -1,8 +1,38 @@
-import * as ort from 'onnxruntime-node'
+import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
+type OrtModule = typeof import('onnxruntime-node')
 type SharpFactory = typeof import('sharp').default
 
+let ortPromise: Promise<OrtModule> | null = null
 let sharpPromise: Promise<SharpFactory> | null = null
+
+/**
+ * onnxruntime-node ships no native binding for darwin-x64 (upstream dropped
+ * it), so Intel Macs can only use heuristic matting. Check for the binding
+ * before advertising the ONNX engine.
+ */
+export function onnxAvailable(): boolean {
+  try {
+    const pkgDir = dirname(require.resolve('onnxruntime-node/package.json'))
+    return existsSync(
+      join(pkgDir, 'bin', 'napi-v6', process.platform, process.arch, 'onnxruntime_binding.node')
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Loaded on demand for the same reason as sharp below. */
+async function loadOrt(): Promise<OrtModule> {
+  if (!ortPromise) {
+    ortPromise = import('onnxruntime-node').catch((error) => {
+      ortPromise = null
+      throw error
+    })
+  }
+  return ortPromise
+}
 
 /**
  * sharp is loaded on demand: if its native binary cannot be loaded (for
@@ -26,15 +56,18 @@ const INPUT_SIZE = 320
 const MEAN = [0.485, 0.456, 0.406]
 const STD = [0.229, 0.224, 0.225]
 
-const sessions = new Map<string, Promise<ort.InferenceSession>>()
+const sessions = new Map<string, Promise<import('onnxruntime-node').InferenceSession>>()
 
-async function getSession(modelPath: string): Promise<ort.InferenceSession> {
+async function getSession(modelPath: string): Promise<import('onnxruntime-node').InferenceSession> {
   let session = sessions.get(modelPath)
   if (!session) {
-    session = ort.InferenceSession.create(modelPath, {
-      executionProviders: ['cpu'],
-      graphOptimizationLevel: 'all'
-    })
+    session = loadOrt().then((ort) =>
+      ort.InferenceSession.create(modelPath, {
+        executionProviders: ['cpu'],
+        graphOptimizationLevel: 'all'
+      })
+    )
+    session.catch(() => sessions.delete(modelPath))
     sessions.set(modelPath, session)
   }
   return session
@@ -45,7 +78,7 @@ async function getSession(modelPath: string): Promise<ort.InferenceSession> {
  * Everything stays on this machine; no network access is involved.
  */
 export async function removeBackgroundBuffer(input: Buffer, modelPath: string): Promise<Buffer> {
-  const [sharp, session] = await Promise.all([loadSharp(), getSession(modelPath)])
+  const [ort, sharp, session] = await Promise.all([loadOrt(), loadSharp(), getSession(modelPath)])
 
   // Auto-orient first so width/height match the pixels we feed to the model.
   const oriented = await sharp(input).rotate().png().toBuffer()

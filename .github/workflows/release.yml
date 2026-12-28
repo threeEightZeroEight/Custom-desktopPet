@@ -86,8 +86,13 @@ jobs:
           ARCH="${{ matrix.arch }}"
           test -f "$RES/@img/sharp-darwin-$ARCH"/lib/*.node
           test -f "$RES/@img/sharp-libvips-darwin-$ARCH"/lib/*.dylib
-          test -f "$RES/onnxruntime-node/bin/napi-v6/darwin/$ARCH"/onnxruntime_binding.node
-          echo "Native modules for darwin-$ARCH are bundled"
+          if [ -f "$RES/onnxruntime-node/bin/napi-v6/darwin/$ARCH/onnxruntime_binding.node" ]; then
+            echo "Native modules for darwin-$ARCH are bundled (sharp + onnxruntime)"
+          else
+            # onnxruntime-node publishes no darwin-x64 binding; the app detects
+            # this and falls back to heuristic matting on Intel Macs.
+            echo "Native modules for darwin-$ARCH are bundled (sharp only; heuristic matting)"
+          fi
       - name: Verify macOS code signature
         if: runner.os == 'macOS'
         shell: bash

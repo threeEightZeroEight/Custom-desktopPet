@@ -14,7 +14,7 @@ import {
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, readdir, rm, stat, unlink, writeFile, copyFile } from 'node:fs/promises'
 import path from 'node:path'
-import { removeBackgroundBuffer } from './backgroundRemoval'
+import { onnxAvailable, removeBackgroundBuffer } from './backgroundRemoval'
 import { IPC } from '../shared/ipc'
 import { DEFAULT_PET_SETTINGS, MAX_MODEL_INPUT_BYTES } from '../shared/constants'
 import { translate, type MessageKey } from '../shared/i18n'
@@ -745,7 +745,7 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.capabilities, (): Capabilities => {
     return {
-      backgroundRemoval: existsSync(modelPath()) ? 'onnx' : 'heuristic',
+      backgroundRemoval: existsSync(modelPath()) && onnxAvailable() ? 'onnx' : 'heuristic',
       version: app.getVersion()
     }
   })
