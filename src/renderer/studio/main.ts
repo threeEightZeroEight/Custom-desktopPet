@@ -31,6 +31,8 @@ import {
 } from '../shared/sliceGeometry'
 import {
   addPartFromSlice,
+  alignBonesToParts,
+  moveBoneWorld,
   moveSlot,
   normalizeSlotOrder,
   orderedSlots,
@@ -44,7 +46,7 @@ import {
   slotLayerIndex,
   type SlotMove
 } from '../shared/rigEditing'
-import { drawRig, loadPartImages } from '../shared/rigRuntime'
+import { computeBoneMatrices, drawRig, loadPartImages } from '../shared/rigRuntime'
 import { clampStretch } from '../shared/rigSkin'
 
 function el<T extends Element>(id: string): T {
@@ -128,6 +130,8 @@ const sliceConfirm = el<HTMLButtonElement>('slice-confirm')
 const previewCanvas = el<HTMLCanvasElement>('preview-canvas')
 const previewState = el<HTMLSpanElement>('preview-state')
 const previewNote = el<HTMLSpanElement>('preview-note')
+const boneToggleBtn = el<HTMLButtonElement>('bone-toggle-btn')
+const boneAlignBtn = el<HTMLButtonElement>('bone-align-btn')
 const fitBadge = el<HTMLSpanElement>('fit-badge')
 const fitScore = el<HTMLSpanElement>('fit-score')
 const fitBarFill = el<HTMLDivElement>('fit-bar-fill')
@@ -167,6 +171,11 @@ let activeId: string | null = null
 let selectedPartId: string | null = null
 let previewStart = performance.now()
 let previewRaf = 0
+const JOINT_BONES = ['torso', 'head', 'armL', 'armR', 'legL', 'legR'] as const
+let boneEditMode = false
+let boneDragId: string | null = null
+let boneHoverId: string | null = null
+let previewView = { scale: 1, originX: 0, originY: 0 }
 let toastTimer: number | undefined
 let lang: Language = 'zh'
 let engineMode: 'onnx' | 'heuristic' | 'fallback' = 'fallback'
@@ -609,6 +618,7 @@ function setPanelOpen(id: PanelId, open: boolean): void {
 }
 
 function showUploadState(): void {
+  if (boneEditMode) setBoneEditMode(false)
   currentPack = null
   currentImages.clear()
   activeId = null
@@ -653,13 +663,7 @@ function updateReport(): void {
   const stretch = Math.round(clampStretch(currentPack.rig.stretch))
   stretchSlider.value = String(stretch)
   stretchValue.textContent = `${stretch}%`
-  previewState.textContent = abstract >= 70 ? 'abstract' : 'idle'
-  previewNote.textContent =
-    abstract >= 70
-      ? tr('studio.noteFeral')
-      : abstract >= 30
-        ? tr('studio.noteOff')
-        : tr('studio.noteDefault')
+  syncPreviewMeta()
 }
 
 function renderParts(): void {
@@ -1716,6 +1720,7 @@ async function deleteSavedPet(summary: PetSummary): Promise<void> {
 }
 
 async function setPack(pack: PetPack): Promise<void> {
+  if (boneEditMode) setBoneEditMode(false)
   closeSliceDialog()
   clearPartSelection()
   currentPack = pack
@@ -1749,6 +1754,120 @@ function startPreviewLoop(): void {
   previewRaf = requestAnimationFrame(previewFrame)
 }
 
+function syncPreviewMeta(): void {
+  if (!currentPack) return
+  if (boneEditMode) {
+    previewState.textContent = 'rig'
+    previewNote.textContent = tr('studio.bonesHint')
+    return
+  }
+  const abstract = Math.max(0, Math.min(100, Math.round(currentPack.rig.abstractLevel)))
+  previewState.textContent = abstract >= 70 ? 'abstract' : 'idle'
+  previewNote.textContent =
+    abstract >= 70
+      ? tr('studio.noteFeral')
+      : abstract >= 30
+        ? tr('studio.noteOff')
+        : tr('studio.noteDefault')
+}
+
+function jointWorldPositions(): Map<string, { x: number; y: number }> {
+  const joints = new Map<string, { x: number; y: number }>()
+  if (!currentPack) return joints
+  const matrices = computeBoneMatrices(currentPack, { bones: {}, slots: {} })
+  for (const id of JOINT_BONES) {
+    const matrix = matrices.get(id)
+    if (matrix) joints.set(id, { x: matrix[4], y: matrix[5] })
+  }
+  return joints
+}
+
+function setBoneEditMode(on: boolean): void {
+  boneEditMode = on
+  boneDragId = null
+  boneHoverId = null
+  boneToggleBtn.classList.toggle('active', on)
+  boneToggleBtn.setAttribute('aria-pressed', String(on))
+  boneAlignBtn.classList.toggle('hidden', !on)
+  previewStage.classList.toggle('bone-mode', on)
+  previewCanvas.style.cursor = 'default'
+  syncPreviewMeta()
+  if (on) startPreviewLoop()
+}
+
+function jointAt(point: [number, number]): string | null {
+  const { scale, originX, originY } = previewView
+  let best: string | null = null
+  let bestDistance = 16
+  for (const [id, world] of jointWorldPositions()) {
+    const x = originX + world.x * scale
+    const y = originY + world.y * scale
+    const distance = Math.hypot(point[0] - x, point[1] - y)
+    if (distance <= bestDistance) {
+      bestDistance = distance
+      best = id
+    }
+  }
+  return best
+}
+
+function drawBoneOverlay(ctx: CanvasRenderingContext2D): void {
+  if (!currentPack) return
+  const { scale, originX, originY } = previewView
+  const joints = jointWorldPositions()
+  const root: [number, number] = [originX, originY]
+  const toScreen = (world: { x: number; y: number }): [number, number] => [
+    originX + world.x * scale,
+    originY + world.y * scale
+  ]
+
+  ctx.save()
+  ctx.lineWidth = 1.5
+  ctx.strokeStyle = 'rgba(244, 241, 232, 0.6)'
+  ctx.setLineDash([5, 4])
+  for (const bone of currentPack.rig.bones) {
+    if (bone.id === 'root' || !bone.parent) continue
+    const end = joints.get(bone.id)
+    if (!end) continue
+    const start = bone.parent === 'root' ? null : joints.get(bone.parent)
+    if (bone.parent !== 'root' && !start) continue
+    const a = start ? toScreen(start) : root
+    const b = toScreen(end)
+    ctx.beginPath()
+    ctx.moveTo(a[0], a[1])
+    ctx.lineTo(b[0], b[1])
+    ctx.stroke()
+  }
+  ctx.setLineDash([])
+
+  ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'bottom'
+  for (const id of JOINT_BONES) {
+    const world = joints.get(id)
+    if (!world) continue
+    const [x, y] = toScreen(world)
+    const active = boneDragId === id || boneHoverId === id
+    const radius = active ? 8 : 6.5
+    ctx.beginPath()
+    ctx.arc(x, y, radius, 0, Math.PI * 2)
+    ctx.fillStyle = active ? '#ffb347' : '#050505'
+    ctx.fill()
+    ctx.lineWidth = 2
+    ctx.strokeStyle = '#ffffff'
+    ctx.stroke()
+
+    const label = boneLabel(id, lang)
+    const width = ctx.measureText(label).width
+    const labelY = y - radius - 5
+    ctx.fillStyle = 'rgba(5, 5, 5, 0.78)'
+    ctx.fillRect(x - width / 2 - 4, labelY - 13, width + 8, 15)
+    ctx.fillStyle = active ? '#ffb347' : '#f4f1e8'
+    ctx.fillText(label, x, labelY)
+  }
+  ctx.restore()
+}
+
 function previewFrame(now: number): void {
   if (
     !currentPack ||
@@ -1758,7 +1877,7 @@ function previewFrame(now: number): void {
     previewRaf = 0
     return
   }
-  const rect = previewStage.getBoundingClientRect()
+  const rect = previewCanvas.getBoundingClientRect()
   const cssW = Math.max(1, Math.round(rect.width))
   const cssH = Math.max(1, Math.round(rect.height))
   const dpr = Math.min(window.devicePixelRatio || 1, 2)
@@ -1775,22 +1894,20 @@ function previewFrame(now: number): void {
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, cssW, cssH)
+  const scale = Math.min((cssW * 0.78) / 320, (cssH * 0.86) / 300)
+  previewView = { scale, originX: cssW / 2, originY: cssH * 0.95 }
   if (currentImages.size) {
     const time = (now - previewStart) / 1000
-    const pose = buildPose(
-      currentPack.rig,
-      'idle',
-      time,
-      currentPack.rig.abstractLevel,
-      currentPack.parts
-    )
-    const scale = Math.min((cssW * 0.78) / 320, (cssH * 0.86) / 300)
+    const pose = boneEditMode
+      ? { bones: {}, slots: {} }
+      : buildPose(currentPack.rig, 'idle', time, currentPack.rig.abstractLevel, currentPack.parts)
     ctx.save()
-    ctx.translate(cssW / 2, cssH * 0.95)
+    ctx.translate(previewView.originX, previewView.originY)
     ctx.scale(scale, scale)
     drawRig(ctx, currentPack, currentImages, pose)
     ctx.restore()
   }
+  if (boneEditMode) drawBoneOverlay(ctx)
   previewRaf = requestAnimationFrame(previewFrame)
 }
 
@@ -2066,6 +2183,68 @@ stretchSlider.addEventListener('input', () => {
   if (!currentPack) return
   currentPack.rig.stretch = Number(stretchSlider.value)
   stretchValue.textContent = `${stretchSlider.value}%`
+})
+
+boneToggleBtn.addEventListener('click', () => {
+  if (!currentPack) return
+  setBoneEditMode(!boneEditMode)
+})
+
+boneAlignBtn.addEventListener('click', () => {
+  if (!currentPack) return
+  if (alignBonesToParts(currentPack)) showToast(tr('studio.bonesAligned'))
+})
+
+function previewCanvasPoint(event: PointerEvent): [number, number] {
+  const rect = previewCanvas.getBoundingClientRect()
+  return [event.clientX - rect.left, event.clientY - rect.top]
+}
+
+function endBoneDrag(): void {
+  if (!boneDragId) return
+  boneDragId = null
+  previewCanvas.style.cursor = boneHoverId ? 'grab' : 'default'
+}
+
+previewCanvas.addEventListener('pointerdown', (event) => {
+  if (!boneEditMode || !currentPack || event.button !== 0) return
+  const hit = jointAt(previewCanvasPoint(event))
+  if (!hit) return
+  event.preventDefault()
+  boneDragId = hit
+  boneHoverId = hit
+  previewCanvas.style.cursor = 'grabbing'
+  try {
+    previewCanvas.setPointerCapture(event.pointerId)
+  } catch {
+    // Pointer capture is best-effort; window listeners still end the drag.
+  }
+})
+
+previewCanvas.addEventListener('pointermove', (event) => {
+  if (!boneEditMode || !currentPack) return
+  const point = previewCanvasPoint(event)
+  if (boneDragId) {
+    const { scale, originX, originY } = previewView
+    const worldX = Math.round(((point[0] - originX) / scale) * 10) / 10
+    const worldY = Math.round(((point[1] - originY) / scale) * 10) / 10
+    moveBoneWorld(currentPack, boneDragId, worldX, worldY)
+    return
+  }
+  const hit = jointAt(point)
+  if (hit !== boneHoverId) boneHoverId = hit
+  previewCanvas.style.cursor = hit ? 'grab' : 'default'
+})
+
+previewCanvas.addEventListener('pointerup', endBoneDrag)
+previewCanvas.addEventListener('pointercancel', endBoneDrag)
+previewCanvas.addEventListener('pointerleave', () => {
+  if (boneDragId) return
+  boneHoverId = null
+  previewCanvas.style.cursor = 'default'
+})
+window.addEventListener('pointerup', () => {
+  if (boneDragId) endBoneDrag()
 })
 
 randomBtn.addEventListener('click', () => {

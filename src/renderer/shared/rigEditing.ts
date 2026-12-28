@@ -201,3 +201,142 @@ export function addPartFromSlice(
   pack.rig.slots.push(slot)
   return { part, slot }
 }
+
+/**
+ * Moves a bone's rest pivot to a world position while keeping every part image
+ * and every child bone where they are in the rest pose. Only the rotation
+ * centre changes, so the pet looks identical until an animation rotates it.
+ */
+export function moveBoneWorld(
+  pack: PetPack,
+  boneId: string,
+  worldX: number,
+  worldY: number
+): boolean {
+  if (boneId === 'root') return false
+  const bone = pack.rig.bones.find((item) => item.id === boneId)
+  if (!bone) return false
+  const worlds = boneWorldPositions(pack.rig.bones)
+  const old = worlds.get(boneId)
+  if (!old) return false
+  const dx = worldX - old.x
+  const dy = worldY - old.y
+  if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return true
+  const parent = bone.parent ? worlds.get(bone.parent) ?? { x: 0, y: 0 } : { x: 0, y: 0 }
+  bone.x = worldX - parent.x
+  bone.y = worldY - parent.y
+  for (const child of pack.rig.bones) {
+    if (child.parent !== boneId) continue
+    child.x -= dx
+    child.y -= dy
+  }
+  for (const slot of pack.rig.slots) {
+    if (slot.bone !== boneId) continue
+    slot.x -= dx
+    slot.y -= dy
+  }
+  return true
+}
+
+interface PartBounds {
+  cx: number
+  cy: number
+  w: number
+  h: number
+}
+
+/**
+ * Recomputes every joint from where the part images currently are: shoulders
+ * at the inner edge of each arm, hips at the top of each leg, neck at the
+ * bottom of the head and torso pivot at the bottom of the torso. Rest-pose
+ * images stay exactly where they are.
+ */
+export function alignBonesToParts(pack: PetPack): boolean {
+  const worlds = boneWorldPositions(pack.rig.bones)
+  const partById = new Map(pack.parts.map((part) => [part.id, part]))
+  const boundsByBone = new Map<string, PartBounds>()
+
+  for (const slot of pack.rig.slots) {
+    const part = partById.get(slot.partId)
+    if (!part) continue
+    const w = Math.abs(part.width * (slot.scaleX ?? 1))
+    const h = Math.abs(part.height * (slot.scaleY ?? 1))
+    if (w <= 0 || h <= 0) continue
+    const world = worlds.get(slot.bone) ?? { x: 0, y: 0 }
+    const bounds: PartBounds = { cx: world.x + slot.x, cy: world.y + slot.y, w, h }
+    const current = boundsByBone.get(slot.bone)
+    if (!current || bounds.w * bounds.h > current.w * current.h) {
+      boundsByBone.set(slot.bone, bounds)
+    }
+  }
+
+  const torso = boundsByBone.get('torso')
+  const head = boundsByBone.get('head')
+  const armL = boundsByBone.get('armL')
+  const armR = boundsByBone.get('armR')
+  const legL = boundsByBone.get('legL')
+  const legR = boundsByBone.get('legR')
+
+  const legTops = [legL, legR]
+    .filter((bounds): bounds is PartBounds => Boolean(bounds))
+    .map((bounds) => bounds.cy - bounds.h / 2)
+  const torsoBottom = torso ? torso.cy + torso.h / 2 : null
+  const torsoCenterY = torso ? torso.cy : (torsoBottom ?? (legTops[0] ?? 0)) - 60
+  const targets = new Map<string, { x: number; y: number }>()
+
+  if (torso) targets.set('torso', { x: torso.cx, y: torsoBottom ?? torso.cy })
+  if (head) {
+    targets.set('head', {
+      x: head.cx,
+      y: head.cy + head.h / 2 - Math.min(6, head.h * 0.06)
+    })
+  }
+  const armTarget = (bounds: PartBounds | undefined, side: 'L' | 'R'): { x: number; y: number } | null => {
+    if (!bounds) return null
+    const innerX = side === 'L' ? bounds.cx + bounds.w / 2 : bounds.cx - bounds.w / 2
+    const top = bounds.cy - bounds.h / 2
+    const bottom = bounds.cy + bounds.h / 2
+    const inset = Math.min(6, bounds.h * 0.08)
+    if (Math.abs(top - torsoCenterY) <= Math.abs(bottom - torsoCenterY)) {
+      return { x: innerX, y: top + inset }
+    }
+    return { x: innerX, y: bottom - inset }
+  }
+  const armLTarget = armTarget(armL, 'L')
+  const armRTarget = armTarget(armR, 'R')
+  if (armLTarget) targets.set('armL', armLTarget)
+  if (armRTarget) targets.set('armR', armRTarget)
+  const legTarget = (bounds: PartBounds | undefined): { x: number; y: number } | null =>
+    bounds ? { x: bounds.cx, y: bounds.cy - bounds.h / 2 + Math.min(4, bounds.h * 0.04) } : null
+  const legLTarget = legTarget(legL)
+  const legRTarget = legTarget(legR)
+  if (legLTarget) targets.set('legL', legLTarget)
+  if (legRTarget) targets.set('legR', legRTarget)
+
+  if (targets.size === 0) return false
+
+  const byId = new Map(pack.rig.bones.map((bone) => [bone.id, bone]))
+  const newWorlds = new Map(worlds)
+  for (const [id, target] of targets) newWorlds.set(id, target)
+  const applied = new Set<string>()
+  const applyBone = (id: string): void => {
+    if (applied.has(id)) return
+    const bone = byId.get(id)
+    if (!bone) return
+    if (bone.parent) applyBone(bone.parent)
+    const target = newWorlds.get(id) ?? { x: 0, y: 0 }
+    const parent = bone.parent ? newWorlds.get(bone.parent) ?? { x: 0, y: 0 } : { x: 0, y: 0 }
+    bone.x = target.x - parent.x
+    bone.y = target.y - parent.y
+    applied.add(id)
+  }
+  for (const bone of pack.rig.bones) applyBone(bone.id)
+
+  for (const slot of pack.rig.slots) {
+    const before = worlds.get(slot.bone) ?? { x: 0, y: 0 }
+    const after = newWorlds.get(slot.bone) ?? before
+    slot.x += before.x - after.x
+    slot.y += before.y - after.y
+  }
+  return true
+}

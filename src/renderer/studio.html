@@ -141,6 +141,17 @@
                   <div class="panel-tools">
                     <span class="panel-sub">01 / live rig</span>
                     <button
+                      id="bone-toggle-btn"
+                      class="chip-btn"
+                      type="button"
+                      aria-pressed="false"
+                      data-i18n-title="studio.bonesToggleTitle"
+                      data-i18n-aria="studio.bonesToggleTitle"
+                      data-i18n="studio.bonesToggle"
+                      title="调整关节位置"
+                      aria-label="调整关节位置"
+                    >关节</button>
+                    <button
                       class="panel-close"
                       type="button"
                       data-close="preview"
@@ -157,6 +168,12 @@
                 <div class="preview-meta">
                   <span id="preview-state" class="state-pill">idle</span>
                   <span id="preview-note" data-i18n="studio.previewNoteDefault">拖动滑块，看它逐渐失控</span>
+                  <button
+                    id="bone-align-btn"
+                    class="chip-btn bone-align hidden"
+                    type="button"
+                    data-i18n="studio.bonesAlign"
+                  >按部件对齐</button>
                 </div>
               </section>
 

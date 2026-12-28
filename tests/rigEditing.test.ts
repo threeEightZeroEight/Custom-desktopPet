@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { PetPack, PetPart, RigBone, RigSlot } from '../src/shared/types'
 import {
   addPartFromSlice,
+  alignBonesToParts,
   boneWorldPositions,
+  moveBoneWorld,
   moveSlot,
   normalizeSlotOrder,
   orderedSlots,
@@ -47,7 +49,7 @@ function makePack(): PetPack {
       version: 1,
       width: 320,
       height: 300,
-      bones,
+      bones: bones.map((bone) => ({ ...bone })),
       slots,
       fitScore: 90,
       abstractLevel: 0,
@@ -264,5 +266,67 @@ describe('manual slice mapping', () => {
     const mapping = computeSliceMapping({ width, height, data, colorSpace: 'srgb' } as ImageData)
     expect(mapping.bbox).toEqual({ x: 0, y: 0, width: 64, height: 32 })
     expect(mapping.scale).toBeCloseTo(5, 5)
+  })
+})
+
+describe('bone joint editing', () => {
+  it('moves a joint in world space without shifting its parts or parent', () => {
+    const pack = makePack()
+    const before = boneWorldPositions(pack.rig.bones)
+    const slotBefore = pack.rig.slots.find((slot) => slot.id === 'slot-armL')!
+    const centerBefore = {
+      x: before.get('armL')!.x + slotBefore.x,
+      y: before.get('armL')!.y + slotBefore.y
+    }
+
+    expect(moveBoneWorld(pack, 'armL', -40, -100)).toBe(true)
+    const after = boneWorldPositions(pack.rig.bones)
+    expect(after.get('armL')).toEqual({ x: -40, y: -100 })
+    expect(after.get('torso')).toEqual(before.get('torso'))
+    const slotAfter = pack.rig.slots.find((slot) => slot.id === 'slot-armL')!
+    expect(after.get('armL')!.x + slotAfter.x).toBeCloseTo(centerBefore.x, 5)
+    expect(after.get('armL')!.y + slotAfter.y).toBeCloseTo(centerBefore.y, 5)
+  })
+
+  it('keeps child bones in place when a parent joint moves and refuses root', () => {
+    const pack = makePack()
+    const before = boneWorldPositions(pack.rig.bones)
+    expect(moveBoneWorld(pack, 'torso', 20, -100)).toBe(true)
+    const after = boneWorldPositions(pack.rig.bones)
+    expect(after.get('head')).toEqual(before.get('head'))
+    expect(after.get('armL')).toEqual(before.get('armL'))
+    expect(moveBoneWorld(pack, 'root', 10, 10)).toBe(false)
+    expect(boneWorldPositions(pack.rig.bones).get('root')).toEqual({ x: 0, y: 0 })
+  })
+
+  it('aligns joints to the edges of their parts while keeping the rest pose intact', () => {
+    const pack = makePack()
+    const before = boneWorldPositions(pack.rig.bones)
+    const centers = (worlds: ReturnType<typeof boneWorldPositions>) =>
+      Object.fromEntries(
+        pack.rig.slots.map((slot) => {
+          const world = worlds.get(slot.bone)!
+          return [slot.id, { x: world.x + slot.x, y: world.y + slot.y }]
+        })
+      )
+    const centersBefore = centers(before)
+
+    expect(alignBonesToParts(pack)).toBe(true)
+    const after = boneWorldPositions(pack.rig.bones)
+    // Torso pivots at the bottom centre of its part.
+    expect(after.get('torso')!.x).toBeCloseTo(0, 5)
+    expect(after.get('torso')!.y).toBeCloseTo(-82, 5)
+    // Head hinges at the bottom of the head part, slightly inset.
+    expect(after.get('head')!.x).toBeCloseTo(0, 5)
+    expect(after.get('head')!.y).toBeCloseTo(-180.8, 5)
+    // The left arm hinges at the inner edge of the arm part, near its top.
+    expect(after.get('armL')!.x).toBeCloseTo(-70, 5)
+    expect(after.get('armL')!.y).toBeCloseTo(-151.2, 5)
+    // Part centres are unchanged so the resting image does not move.
+    const centersAfter = centers(after)
+    for (const id of Object.keys(centersBefore)) {
+      expect(centersAfter[id].x).toBeCloseTo(centersBefore[id].x, 5)
+      expect(centersAfter[id].y).toBeCloseTo(centersBefore[id].y, 5)
+    }
   })
 })

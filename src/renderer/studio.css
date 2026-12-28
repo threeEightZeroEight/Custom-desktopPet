@@ -1018,6 +1018,15 @@ input:focus-visible,
   font-size: 11px;
 }
 
+.preview-meta .bone-align {
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+.preview-stage.bone-mode canvas {
+  cursor: default;
+}
+
 .state-pill {
   padding: 3px 8px;
   border: 1px solid #fff;
