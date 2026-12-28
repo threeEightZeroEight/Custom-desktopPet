@@ -51,12 +51,43 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Prepare cross-compiled native modules
+        if: matrix.platform == 'mac' && matrix.arch == 'arm64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # npm ci on the Intel runner only installs the x64 sharp binaries.
+          # Fetch the arm64 optional dependencies by hand and drop the x64
+          # ones, otherwise the arm64 app fails to load sharp at startup.
+          SHARP_VERSION=$(node -p "require('./node_modules/sharp/package.json').version")
+          LIBVIPS_VERSION=$(node -p "require('./package-lock.json').packages['node_modules/@img/sharp-libvips-darwin-arm64'].version")
+          rm -rf node_modules/@img/sharp-darwin-x64 node_modules/@img/sharp-libvips-darwin-x64
+          TMP_DIR=$(mktemp -d)
+          npm pack "@img/sharp-darwin-arm64@${SHARP_VERSION}" --pack-destination "$TMP_DIR" >/dev/null
+          npm pack "@img/sharp-libvips-darwin-arm64@${LIBVIPS_VERSION}" --pack-destination "$TMP_DIR" >/dev/null
+          mkdir -p node_modules/@img/sharp-darwin-arm64 node_modules/@img/sharp-libvips-darwin-arm64
+          tar -xzf "$TMP_DIR"/img-sharp-darwin-arm64-*.tgz -C node_modules/@img/sharp-darwin-arm64 --strip-components=1
+          tar -xzf "$TMP_DIR"/img-sharp-libvips-darwin-arm64-*.tgz -C node_modules/@img/sharp-libvips-darwin-arm64 --strip-components=1
+          ls node_modules/@img/sharp-darwin-arm64/lib
+          ls node_modules/@img/sharp-libvips-darwin-arm64/lib
       - run: npm run build
       - name: Build installer
         shell: bash
         run: npx electron-builder --${{ matrix.platform }} --${{ matrix.arch }} --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: Verify bundled native modules
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP=$(find release -maxdepth 2 -type d -name "PetStitch.app" | head -n 1)
+          RES="$APP/Contents/Resources/app.asar.unpacked/node_modules"
+          ARCH="${{ matrix.arch }}"
+          test -f "$RES/@img/sharp-darwin-$ARCH"/lib/*.node
+          test -f "$RES/@img/sharp-libvips-darwin-$ARCH"/lib/*.dylib
+          test -f "$RES/onnxruntime-node/bin/napi-v6/darwin/$ARCH"/onnxruntime_binding.node
+          echo "Native modules for darwin-$ARCH are bundled"
       - name: Verify macOS code signature
         if: runner.os == 'macOS'
         shell: bash

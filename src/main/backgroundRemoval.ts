@@ -1,5 +1,26 @@
 import * as ort from 'onnxruntime-node'
-import sharp from 'sharp'
+
+type SharpFactory = typeof import('sharp').default
+
+let sharpPromise: Promise<SharpFactory> | null = null
+
+/**
+ * sharp is loaded on demand: if its native binary cannot be loaded (for
+ * example a package built for another CPU architecture) the local matting
+ * model is simply unavailable and the renderer falls back to heuristic
+ * matting, instead of the whole main process crashing at startup.
+ */
+async function loadSharp(): Promise<SharpFactory> {
+  if (!sharpPromise) {
+    sharpPromise = import('sharp')
+      .then((mod) => mod.default)
+      .catch((error) => {
+        sharpPromise = null
+        throw error
+      })
+  }
+  return sharpPromise
+}
 
 const INPUT_SIZE = 320
 const MEAN = [0.485, 0.456, 0.406]
@@ -24,7 +45,7 @@ async function getSession(modelPath: string): Promise<ort.InferenceSession> {
  * Everything stays on this machine; no network access is involved.
  */
 export async function removeBackgroundBuffer(input: Buffer, modelPath: string): Promise<Buffer> {
-  const session = await getSession(modelPath)
+  const [sharp, session] = await Promise.all([loadSharp(), getSession(modelPath)])
 
   // Auto-orient first so width/height match the pixels we feed to the model.
   const oriented = await sharp(input).rotate().png().toBuffer()
