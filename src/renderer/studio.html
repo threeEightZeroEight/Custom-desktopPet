@@ -87,7 +87,7 @@
           </div>
           <span id="engine-badge" class="badge" data-i18n="studio.engineLocal">本地模式</span>
           <button id="change-image-btn" class="btn ghost hidden" type="button" data-i18n="studio.changeImage">
-            换一张图
+            增加宠物
           </button>
         </div>
       </header>
@@ -168,6 +168,43 @@
                 <div class="preview-meta">
                   <span id="preview-state" class="state-pill">idle</span>
                   <span id="preview-note" data-i18n="studio.previewNoteDefault">拖动滑块，看它逐渐失控</span>
+                  <div
+                    id="preview-zoom"
+                    class="zoom-tools"
+                    role="group"
+                    data-i18n-title="studio.zoomHint"
+                    data-i18n-aria="studio.zoomHint"
+                    title="滚轮缩放，拖拽平移"
+                    aria-label="滚轮缩放，拖拽平移"
+                  >
+                    <button
+                      id="preview-zoom-out"
+                      class="chip-btn zoom-btn"
+                      type="button"
+                      data-i18n-title="studio.zoomOut"
+                      data-i18n-aria="studio.zoomOut"
+                      title="缩小"
+                      aria-label="缩小"
+                    >−</button>
+                    <button
+                      id="preview-zoom-reset"
+                      class="chip-btn zoom-value"
+                      type="button"
+                      data-i18n-title="studio.zoomReset"
+                      data-i18n-aria="studio.zoomReset"
+                      title="重置缩放"
+                      aria-label="重置缩放"
+                    ><span id="preview-zoom-value">100%</span></button>
+                    <button
+                      id="preview-zoom-in"
+                      class="chip-btn zoom-btn"
+                      type="button"
+                      data-i18n-title="studio.zoomIn"
+                      data-i18n-aria="studio.zoomIn"
+                      title="放大"
+                      aria-label="放大"
+                    >+</button>
+                  </div>
                   <button
                     id="bone-align-btn"
                     class="chip-btn bone-align hidden"
@@ -474,8 +511,46 @@
             </div>
             <span id="slice-hint" class="slice-hint">在图上拖拽框选要切下的矩形区域</span>
             <span id="slice-readout" class="slice-readout">--</span>
+            <div
+              id="slice-zoom"
+              class="zoom-tools"
+              role="group"
+              data-i18n-title="studio.zoomHint"
+              data-i18n-aria="studio.zoomHint"
+              title="滚轮缩放，拖拽平移"
+              aria-label="滚轮缩放，拖拽平移"
+            >
+              <button
+                id="slice-zoom-out"
+                class="chip-btn zoom-btn"
+                type="button"
+                data-i18n-title="studio.zoomOut"
+                data-i18n-aria="studio.zoomOut"
+                title="缩小"
+                aria-label="缩小"
+              >−</button>
+              <button
+                id="slice-zoom-reset"
+                class="chip-btn zoom-value"
+                type="button"
+                data-i18n-title="studio.zoomReset"
+                data-i18n-aria="studio.zoomReset"
+                title="重置缩放"
+                aria-label="重置缩放"
+              ><span id="slice-zoom-value">100%</span></button>
+              <button
+                id="slice-zoom-in"
+                class="chip-btn zoom-btn"
+                type="button"
+                data-i18n-title="studio.zoomIn"
+                data-i18n-aria="studio.zoomIn"
+                title="放大"
+                aria-label="放大"
+              >+</button>
+            </div>
+            <span class="slice-zoom-hint" data-i18n="studio.sliceZoomHint">滚轮缩放 · 空格或中键拖动平移</span>
           </div>
-          <div class="slice-stage checker">
+          <div id="slice-stage" class="slice-stage checker">
             <div id="slice-loading" class="slice-loading" data-i18n="studio.sliceLoading">正在准备图片...</div>
             <div id="slice-wrap" class="slice-wrap hidden">
               <canvas id="slice-canvas"></canvas>

@@ -260,6 +260,10 @@ function broadcastPet(pack: PetPack | null): void {
   petWindow?.webContents.send(IPC.petUpdated, pack)
 }
 
+function notifyStudioPetsChanged(): void {
+  if (studioWindow && !studioWindow.isDestroyed()) studioWindow.webContents.send(IPC.petsChanged)
+}
+
 async function savePet(pack: PetPack): Promise<SavePetResult> {
   try {
     const id = safeId(pack.id)
@@ -315,6 +319,7 @@ async function deletePet(id: string): Promise<{ ok: boolean; error?: string }> {
       await updateSettings({ activePetId: next })
       broadcastPet(next ? await readPet(next) : null)
     }
+    notifyStudioPetsChanged()
     return { ok: true }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) }
@@ -444,8 +449,39 @@ function gamesMenuTemplate(): MenuItemConstructorOptions {
   }
 }
 
+async function deleteActivePetWithConfirm(): Promise<void> {
+  const stored = await readSettings()
+  const activeId = stored.activePetId
+  if (!activeId) return
+  const pack = await readPet(activeId)
+  if (!pack) return
+  const remaining = (await listPets()).filter((pet) => pet.id !== activeId)
+  const detail = [mt('dialog.deletePetDetail')]
+  if (!remaining.length) detail.push(mt('dialog.deletePetLast'))
+  const options: Electron.MessageBoxOptions = {
+    type: 'warning',
+    buttons: [mt('dialog.cancel'), mt('dialog.delete')],
+    defaultId: 0,
+    cancelId: 0,
+    title: mt('dialog.deletePetTitle'),
+    message: mt('dialog.deletePetMessage', { name: pack.name }),
+    detail: detail.join('\n')
+  }
+  const win = petWindow && !petWindow.isDestroyed() ? petWindow : null
+  const result = win ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
+  if (result.response !== 1) return
+  const res = await deletePet(activeId)
+  if (!res.ok) {
+    sendPetCommand({ type: 'toast', text: res.error ?? mt('toast.petDeleteFail') })
+    return
+  }
+  sendPetCommand({ type: 'toast', text: mt('toast.petDeleted', { name: pack.name }) })
+}
+
 async function showPetMenu(): Promise<void> {
-  const settings = (await readSettings()).petSettings
+  const stored = await readSettings()
+  const settings = stored.petSettings
+  const activeId = stored.activePetId ?? null
   const changeSettings = async (patch: Partial<PetSettings>, toast?: string): Promise<void> => {
     await updatePetSettings(patch)
     if (toast) sendPetCommand({ type: 'toast', text: toast })
@@ -557,6 +593,11 @@ async function showPetMenu(): Promise<void> {
     {
       label: mt('menu.resetHome'),
       click: () => sendPetCommand({ type: 'reset' })
+    },
+    {
+      label: mt('menu.deletePet'),
+      enabled: Boolean(activeId),
+      click: () => void deleteActivePetWithConfirm()
     },
     { label: mt('menu.quit'), click: () => app.quit() }
   ]
@@ -695,6 +736,7 @@ function buildTrayTemplate(): MenuItemConstructorOptions[] {
     },
     { type: 'separator' },
     { label: mt('menu.tutorial'), click: () => openTutorial() },
+    { label: mt('menu.deletePet'), click: () => void deleteActivePetWithConfirm() },
     { label: mt('menu.quit'), click: () => app.quit() }
   ]
 }

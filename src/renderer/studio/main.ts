@@ -130,8 +130,17 @@ const sliceConfirm = el<HTMLButtonElement>('slice-confirm')
 const previewCanvas = el<HTMLCanvasElement>('preview-canvas')
 const previewState = el<HTMLSpanElement>('preview-state')
 const previewNote = el<HTMLSpanElement>('preview-note')
+const previewZoomOut = el<HTMLButtonElement>('preview-zoom-out')
+const previewZoomReset = el<HTMLButtonElement>('preview-zoom-reset')
+const previewZoomIn = el<HTMLButtonElement>('preview-zoom-in')
+const previewZoomValue = el<HTMLSpanElement>('preview-zoom-value')
 const boneToggleBtn = el<HTMLButtonElement>('bone-toggle-btn')
 const boneAlignBtn = el<HTMLButtonElement>('bone-align-btn')
+const sliceStage = el<HTMLDivElement>('slice-stage')
+const sliceZoomOut = el<HTMLButtonElement>('slice-zoom-out')
+const sliceZoomReset = el<HTMLButtonElement>('slice-zoom-reset')
+const sliceZoomIn = el<HTMLButtonElement>('slice-zoom-in')
+const sliceZoomValue = el<HTMLSpanElement>('slice-zoom-value')
 const fitBadge = el<HTMLSpanElement>('fit-badge')
 const fitScore = el<HTMLSpanElement>('fit-score')
 const fitBarFill = el<HTMLDivElement>('fit-bar-fill')
@@ -176,6 +185,20 @@ let boneEditMode = false
 let boneDragId: string | null = null
 let boneHoverId: string | null = null
 let previewView = { scale: 1, originX: 0, originY: 0 }
+let previewBaseScale = 1
+let previewSize = { w: 1, h: 1 }
+let previewZoom = 1
+let previewPan = { x: 0, y: 0 }
+let previewPanDrag: {
+  pointerId: number
+  startX: number
+  startY: number
+  panX: number
+  panY: number
+} | null = null
+const PREVIEW_ZOOM_MIN = 0.5
+const PREVIEW_ZOOM_MAX = 4
+const PREVIEW_ZOOM_STOPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4]
 let toastTimer: number | undefined
 let lang: Language = 'zh'
 let engineMode: 'onnx' | 'heuristic' | 'fallback' = 'fallback'
@@ -200,6 +223,10 @@ interface SliceSession {
   /** Pixel size of the pet's cutout image that `mapping` belongs to. */
   cutoutSize: { width: number; height: number } | null
   scale: number
+  zoom: number
+  pan: { x: number; y: number }
+  baseW: number
+  baseH: number
   token: number
   tool: SliceTool
   rect: Rect | null
@@ -215,6 +242,17 @@ interface SliceSession {
 
 let sliceSession: SliceSession | null = null
 let preferredSliceTool: SliceTool = 'rect'
+const SLICE_ZOOM_MIN = 0.5
+const SLICE_ZOOM_MAX = 8
+const SLICE_ZOOM_STOPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 6, 8]
+let sliceSpaceHeld = false
+let slicePanDrag: {
+  pointerId: number
+  startX: number
+  startY: number
+  panX: number
+  panY: number
+} | null = null
 
 interface LayoutPrefs {
   sidebarW?: number
@@ -1047,15 +1085,89 @@ function sliceSelectionInfo(session: SliceSession): SliceSelectionInfo {
   }
 }
 
+function sliceViewScale(session: SliceSession): number {
+  return session.scale * session.zoom
+}
+
+function updateSliceZoomLabel(session: SliceSession): void {
+  sliceZoomValue.textContent = `${Math.round(session.zoom * 100)}%`
+}
+
+function clampSlicePan(session: SliceSession): void {
+  const viewW = Math.max(1, sliceStage.clientWidth)
+  const viewH = Math.max(1, sliceStage.clientHeight)
+  const wrapW = session.baseW * session.zoom
+  const wrapH = session.baseH * session.zoom
+  const maxX = Math.max(0, (viewW + wrapW) / 2 - 48)
+  const maxY = Math.max(0, (viewH + wrapH) / 2 - 48)
+  session.pan.x = clamp(session.pan.x, -maxX, maxX)
+  session.pan.y = clamp(session.pan.y, -maxY, maxY)
+}
+
+function applySliceView(session: SliceSession): void {
+  sliceWrap.style.width = `${session.baseW}px`
+  sliceWrap.style.height = `${session.baseH}px`
+  sliceWrap.style.transform = `translate(${session.pan.x.toFixed(2)}px, ${session.pan.y.toFixed(2)}px) scale(${session.zoom})`
+  updateSliceZoomLabel(session)
+  updateSliceOverlay()
+}
+
+function sliceZoomAt(session: SliceSession, nextZoom: number, clientX: number, clientY: number): void {
+  const zoom = clamp(nextZoom, SLICE_ZOOM_MIN, SLICE_ZOOM_MAX)
+  if (Math.abs(zoom - session.zoom) < 0.0001) return
+  const rect = sliceCanvas.getBoundingClientRect()
+  const localX = (clientX - rect.left) / session.zoom
+  const localY = (clientY - rect.top) / session.zoom
+  const nextLeft = clientX - localX * zoom
+  const nextTop = clientY - localY * zoom
+  session.pan.x += nextLeft - rect.left
+  session.pan.y += nextTop - rect.top
+  session.zoom = zoom
+  clampSlicePan(session)
+  applySliceView(session)
+}
+
+function stepSliceZoom(direction: 1 | -1): void {
+  const session = sliceSession
+  if (!session?.imageData) return
+  const next =
+    direction > 0
+      ? SLICE_ZOOM_STOPS.find((stop) => stop > session.zoom + 0.001) ?? SLICE_ZOOM_MAX
+      : [...SLICE_ZOOM_STOPS].reverse().find((stop) => stop < session.zoom - 0.001) ??
+        SLICE_ZOOM_MIN
+  const rect = sliceStage.getBoundingClientRect()
+  sliceZoomAt(session, next, rect.left + rect.width / 2, rect.top + rect.height / 2)
+}
+
+function resetSliceZoom(): void {
+  const session = sliceSession
+  if (!session) return
+  session.zoom = 1
+  session.pan = { x: 0, y: 0 }
+  applySliceView(session)
+}
+
+function endSlicePan(event: PointerEvent): void {
+  if (!slicePanDrag || event.pointerId !== slicePanDrag.pointerId) return
+  slicePanDrag = null
+  sliceStage.classList.remove('panning')
+  try {
+    sliceStage.releasePointerCapture(event.pointerId)
+  } catch {
+    // Ignore if capture was already released.
+  }
+}
+
 function renderSliceVertices(session: SliceSession): void {
   sliceVertices.innerHTML = ''
   if (session.tool !== 'pen' || !session.imageData) return
-  const radius = 5 / session.scale
+  const viewScale = sliceViewScale(session)
+  const radius = 5 / viewScale
   const firstHover =
     !session.penClosed &&
     session.penPoints.length >= 3 &&
     session.penHover !== null &&
-    distanceBetween(session.penHover, session.penPoints[0]) <= 10 / session.scale
+    distanceBetween(session.penHover, session.penPoints[0]) <= 10 / viewScale
   session.penPoints.forEach((point, index) => {
     const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle')
     circle.setAttribute('cx', point.x.toFixed(2))
@@ -1229,24 +1341,30 @@ async function loadSliceSource(): Promise<void> {
       }
     }
     clearSliceSelection(session)
+    slicePanDrag = null
+    sliceStage.classList.remove('panning')
     sliceCanvas.width = imageData.width
     sliceCanvas.height = imageData.height
     const ctx = sliceCanvas.getContext('2d')
     if (!ctx) throw new Error('无法创建画布')
     ctx.putImageData(imageData, 0, 0)
-    const scale = Math.min(860 / imageData.width, 420 / imageData.height, 2)
+    const availW = Math.max(120, sliceStage.clientWidth - 20)
+    const availH = Math.max(120, sliceStage.clientHeight - 20)
+    const scale = Math.min(availW / imageData.width, availH / imageData.height, 2)
     session.scale = Math.max(0.05, scale)
-    const cssW = Math.max(1, Math.round(imageData.width * session.scale))
-    const cssH = Math.max(1, Math.round(imageData.height * session.scale))
-    sliceCanvas.style.width = `${cssW}px`
-    sliceCanvas.style.height = `${cssH}px`
-    sliceWrap.style.width = `${cssW}px`
-    sliceWrap.style.height = `${cssH}px`
+    session.baseW = Math.max(1, Math.round(imageData.width * session.scale))
+    session.baseH = Math.max(1, Math.round(imageData.height * session.scale))
+    session.zoom = 1
+    session.pan = { x: 0, y: 0 }
+    sliceCanvas.style.width = `${session.baseW}px`
+    sliceCanvas.style.height = `${session.baseH}px`
+    sliceWrap.style.width = `${session.baseW}px`
+    sliceWrap.style.height = `${session.baseH}px`
     setSliceSourceButtons()
     updateSliceToolUi()
     sliceLoading.classList.add('hidden')
     sliceWrap.classList.remove('hidden')
-    updateSliceOverlay()
+    applySliceView(session)
   } catch (error) {
     if (!sliceSession || sliceSession !== session) return
     closeSliceDialog()
@@ -1277,6 +1395,10 @@ function openSliceDialog(mode: 'add' | 'replace', targetPartId?: string): void {
     mapping: null,
     cutoutSize: null,
     scale: 1,
+    zoom: 1,
+    pan: { x: 0, y: 0 },
+    baseW: 1,
+    baseH: 1,
     token: (sliceSession?.token ?? 0) + 1,
     tool: preferredSliceTool,
     rect: null,
@@ -1289,6 +1411,9 @@ function openSliceDialog(mode: 'add' | 'replace', targetPartId?: string): void {
     lassoClosed: false,
     lassoDragging: false
   }
+  slicePanDrag = null
+  sliceStage.classList.remove('panning')
+  sliceZoomValue.textContent = '100%'
   sliceLabelField.classList.remove('hidden')
   sliceBoneField.classList.toggle('hidden', mode === 'replace')
   sliceReplaceNote.classList.toggle('hidden', mode !== 'replace')
@@ -1307,6 +1432,10 @@ function openSliceDialog(mode: 'add' | 'replace', targetPartId?: string): void {
 
 function closeSliceDialog(): void {
   sliceSession = null
+  slicePanDrag = null
+  sliceSpaceHeld = false
+  sliceStage.classList.remove('panning', 'pan-ready')
+  sliceWrap.style.transform = ''
   sliceDialog.classList.add('hidden')
   sliceWrap.classList.add('hidden')
   sliceBox.classList.add('hidden')
@@ -1329,7 +1458,7 @@ function slicePointFromEvent(event: PointerEvent): Point {
 
 function sliceVertexAt(session: SliceSession, point: Point, radiusPx: number): number {
   if (session.tool !== 'pen') return -1
-  const limit = radiusPx / session.scale
+  const limit = radiusPx / sliceViewScale(session)
   let best = -1
   let bestDistance = limit
   session.penPoints.forEach((vertex, index) => {
@@ -1342,9 +1471,64 @@ function sliceVertexAt(session: SliceSession, point: Point, radiusPx: number): n
   return best
 }
 
+sliceZoomOut.addEventListener('click', () => stepSliceZoom(-1))
+sliceZoomIn.addEventListener('click', () => stepSliceZoom(1))
+sliceZoomReset.addEventListener('click', () => resetSliceZoom())
+
+sliceStage.addEventListener(
+  'wheel',
+  (event) => {
+    const session = sliceSession
+    if (!session?.imageData) return
+    event.preventDefault()
+    const step = event.deltaMode === 1 ? 0.08 : 0.0015
+    const factor = clamp(Math.exp(-event.deltaY * step), 0.8, 1.25)
+    sliceZoomAt(session, session.zoom * factor, event.clientX, event.clientY)
+  },
+  { passive: false }
+)
+
+sliceStage.addEventListener(
+  'pointerdown',
+  (event) => {
+    const session = sliceSession
+    if (!session?.imageData) return
+    const wantPan = event.button === 1 || (event.button === 0 && sliceSpaceHeld)
+    if (!wantPan) return
+    event.preventDefault()
+    event.stopPropagation()
+    slicePanDrag = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      panX: session.pan.x,
+      panY: session.pan.y
+    }
+    sliceStage.classList.add('panning')
+    try {
+      sliceStage.setPointerCapture(event.pointerId)
+    } catch {
+      // Ignore if capture is unavailable.
+    }
+  },
+  true
+)
+
+sliceStage.addEventListener('pointermove', (event) => {
+  const session = sliceSession
+  if (!slicePanDrag || !session || event.pointerId !== slicePanDrag.pointerId) return
+  session.pan.x = slicePanDrag.panX + event.clientX - slicePanDrag.startX
+  session.pan.y = slicePanDrag.panY + event.clientY - slicePanDrag.startY
+  clampSlicePan(session)
+  applySliceView(session)
+})
+
+sliceStage.addEventListener('pointerup', endSlicePan)
+sliceStage.addEventListener('pointercancel', endSlicePan)
+
 sliceWrap.addEventListener('pointerdown', (event) => {
   const session = sliceSession
-  if (event.button !== 0 || !session?.imageData) return
+  if (event.button !== 0 || sliceSpaceHeld || !session?.imageData) return
   const point = slicePointFromEvent(event)
   if (session.tool === 'rect') {
     session.rectDrag = { startX: point.x, startY: point.y }
@@ -1355,7 +1539,7 @@ sliceWrap.addEventListener('pointerdown', (event) => {
       !session.penClosed &&
       session.penPoints.length >= 3 &&
       first !== undefined &&
-      distanceBetween(point, first) <= 10 / session.scale
+      distanceBetween(point, first) <= 10 / sliceViewScale(session)
     if (nearFirst) {
       session.penClosed = true
       session.penHover = null
@@ -1376,7 +1560,7 @@ sliceWrap.addEventListener('pointerdown', (event) => {
         session.penDragVertex = vertex
       } else {
         const last = session.penPoints[session.penPoints.length - 1]
-        if (!last || distanceBetween(last, point) > 2 / session.scale) {
+        if (!last || distanceBetween(last, point) > 2 / sliceViewScale(session)) {
           session.penPoints.push(point)
         }
         session.penDragVertex = session.penPoints.length - 1
@@ -1419,7 +1603,7 @@ sliceWrap.addEventListener('pointermove', (event) => {
   } else {
     if (!session.lassoDragging) return
     const last = session.lassoPoints[session.lassoPoints.length - 1]
-    if (!last || distanceBetween(last, point) >= 2 / session.scale) {
+    if (!last || distanceBetween(last, point) >= 2 / sliceViewScale(session)) {
       session.lassoPoints.push(point)
     }
   }
@@ -1432,7 +1616,7 @@ sliceWrap.addEventListener('dblclick', (event) => {
   if (session.penPoints.length >= 4) {
     const last = session.penPoints[session.penPoints.length - 1]
     const prev = session.penPoints[session.penPoints.length - 2]
-    if (distanceBetween(last, prev) <= 3 / session.scale) session.penPoints.pop()
+    if (distanceBetween(last, prev) <= 3 / sliceViewScale(session)) session.penPoints.pop()
   }
   if (session.penPoints.length >= 3) {
     session.penClosed = true
@@ -1723,6 +1907,7 @@ async function setPack(pack: PetPack): Promise<void> {
   if (boneEditMode) setBoneEditMode(false)
   closeSliceDialog()
   clearPartSelection()
+  resetPreviewZoom()
   currentPack = pack
   currentImages = await loadPartImages(pack)
   activeId = pack.id
@@ -1790,9 +1975,90 @@ function setBoneEditMode(on: boolean): void {
   boneToggleBtn.setAttribute('aria-pressed', String(on))
   boneAlignBtn.classList.toggle('hidden', !on)
   previewStage.classList.toggle('bone-mode', on)
-  previewCanvas.style.cursor = 'default'
+  updatePreviewCursor()
   syncPreviewMeta()
   if (on) startPreviewLoop()
+}
+
+function clampPreviewPan(x: number, y: number): { x: number; y: number } {
+  const limitX = previewSize.w * 0.85
+  const limitY = previewSize.h * 0.85
+  return { x: clamp(x, -limitX, limitX), y: clamp(y, -limitY, limitY) }
+}
+
+function syncPreviewView(): void {
+  previewView = {
+    scale: previewBaseScale * previewZoom,
+    originX: previewSize.w / 2 + previewPan.x,
+    originY: previewSize.h * 0.95 + previewPan.y
+  }
+}
+
+function updatePreviewCursor(): void {
+  if (boneDragId || previewPanDrag) {
+    previewCanvas.style.cursor = 'grabbing'
+    return
+  }
+  if (boneHoverId) {
+    previewCanvas.style.cursor = 'grab'
+    return
+  }
+  previewCanvas.style.cursor = previewZoom !== 1 ? 'grab' : 'default'
+}
+
+function updatePreviewZoomLabel(): void {
+  previewZoomValue.textContent = `${Math.round(previewZoom * 100)}%`
+}
+
+function applyPreviewZoom(nextZoom: number, anchor?: { x: number; y: number }): void {
+  const zoom = clamp(nextZoom, PREVIEW_ZOOM_MIN, PREVIEW_ZOOM_MAX)
+  if (Math.abs(zoom - previewZoom) < 0.0001) return
+  const baseOriginX = previewSize.w / 2
+  const baseOriginY = previewSize.h * 0.95
+  const ax = anchor ? anchor.x : baseOriginX
+  const ay = anchor ? anchor.y : baseOriginY
+  if (Math.abs(zoom - 1) < 0.0001) {
+    previewZoom = 1
+    previewPan = { x: 0, y: 0 }
+  } else {
+    const worldX = (ax - (baseOriginX + previewPan.x)) / (previewBaseScale * previewZoom)
+    const worldY = (ay - (baseOriginY + previewPan.y)) / (previewBaseScale * previewZoom)
+    previewPan = clampPreviewPan(
+      ax - worldX * previewBaseScale * zoom - baseOriginX,
+      ay - worldY * previewBaseScale * zoom - baseOriginY
+    )
+    previewZoom = zoom
+  }
+  updatePreviewZoomLabel()
+  syncPreviewView()
+  updatePreviewCursor()
+  startPreviewLoop()
+}
+
+function stepPreviewZoom(direction: 1 | -1): void {
+  const next =
+    direction > 0
+      ? PREVIEW_ZOOM_STOPS.find((stop) => stop > previewZoom + 0.001) ?? PREVIEW_ZOOM_MAX
+      : [...PREVIEW_ZOOM_STOPS].reverse().find((stop) => stop < previewZoom - 0.001) ??
+        PREVIEW_ZOOM_MIN
+  applyPreviewZoom(next)
+}
+
+function resetPreviewZoom(): void {
+  previewZoom = 1
+  previewPan = { x: 0, y: 0 }
+  previewPanDrag = null
+  updatePreviewZoomLabel()
+  syncPreviewView()
+  updatePreviewCursor()
+  startPreviewLoop()
+}
+
+function endPreviewPan(event?: PointerEvent): void {
+  if (!previewPanDrag) return
+  if (event && event.pointerId !== previewPanDrag.pointerId) return
+  previewPanDrag = null
+  updatePreviewCursor()
 }
 
 function jointAt(point: [number, number]): string | null {
@@ -1894,8 +2160,10 @@ function previewFrame(now: number): void {
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, cssW, cssH)
-  const scale = Math.min((cssW * 0.78) / 320, (cssH * 0.86) / 300)
-  previewView = { scale, originX: cssW / 2, originY: cssH * 0.95 }
+  previewSize = { w: cssW, h: cssH }
+  previewBaseScale = Math.min((cssW * 0.78) / 320, (cssH * 0.86) / 300)
+  if (previewZoom !== 1) previewPan = clampPreviewPan(previewPan.x, previewPan.y)
+  syncPreviewView()
   if (currentImages.size) {
     const time = (now - previewStart) / 1000
     const pose = boneEditMode
@@ -1903,7 +2171,7 @@ function previewFrame(now: number): void {
       : buildPose(currentPack.rig, 'idle', time, currentPack.rig.abstractLevel, currentPack.parts)
     ctx.save()
     ctx.translate(previewView.originX, previewView.originY)
-    ctx.scale(scale, scale)
+    ctx.scale(previewView.scale, previewView.scale)
     drawRig(ctx, currentPack, currentImages, pose)
     ctx.restore()
   }
@@ -2001,6 +2269,17 @@ document.addEventListener('keydown', (event) => {
       event.preventDefault()
       return
     }
+    if (event.code === 'Space' || event.key === ' ') {
+      const typing = target instanceof Element && Boolean(target.closest('input, select, textarea'))
+      if (!typing) {
+        if (!sliceSpaceHeld) {
+          sliceSpaceHeld = true
+          sliceStage.classList.add('pan-ready')
+        }
+        event.preventDefault()
+        return
+      }
+    }
     if (inFormControl) return
     if (event.key === 'Enter') {
       if (closePenPolygon()) event.preventDefault()
@@ -2032,6 +2311,20 @@ document.addEventListener('keydown', (event) => {
     return
   }
   setViewMenuOpen(false)
+})
+
+document.addEventListener('keyup', (event) => {
+  if ((event.code === 'Space' || event.key === ' ') && sliceSpaceHeld) {
+    sliceSpaceHeld = false
+    sliceStage.classList.remove('pan-ready')
+  }
+})
+
+window.addEventListener('blur', () => {
+  if (sliceSpaceHeld) {
+    sliceSpaceHeld = false
+    sliceStage.classList.remove('pan-ready')
+  }
 })
 
 viewMenu.addEventListener('click', (event) => {
@@ -2203,26 +2496,80 @@ function previewCanvasPoint(event: PointerEvent): [number, number] {
 function endBoneDrag(): void {
   if (!boneDragId) return
   boneDragId = null
-  previewCanvas.style.cursor = boneHoverId ? 'grab' : 'default'
+  updatePreviewCursor()
 }
 
+previewZoomOut.addEventListener('click', () => stepPreviewZoom(-1))
+previewZoomIn.addEventListener('click', () => stepPreviewZoom(1))
+previewZoomReset.addEventListener('click', () => resetPreviewZoom())
+
+previewStage.addEventListener(
+  'wheel',
+  (event) => {
+    if (!currentPack) return
+    event.preventDefault()
+    const rect = previewCanvas.getBoundingClientRect()
+    const step = event.deltaMode === 1 ? 0.08 : 0.0015
+    const factor = clamp(Math.exp(-event.deltaY * step), 0.8, 1.25)
+    applyPreviewZoom(previewZoom * factor, {
+      x: event.clientX - rect.left,
+      y: event.clientY - rect.top
+    })
+  },
+  { passive: false }
+)
+
+previewCanvas.addEventListener('dblclick', () => {
+  if (previewZoom !== 1 || previewPan.x !== 0 || previewPan.y !== 0) resetPreviewZoom()
+})
+
 previewCanvas.addEventListener('pointerdown', (event) => {
-  if (!boneEditMode || !currentPack || event.button !== 0) return
-  const hit = jointAt(previewCanvasPoint(event))
-  if (!hit) return
+  if (!currentPack) return
+  if (event.button !== 0 && event.button !== 1) return
+  if (boneEditMode && event.button === 0) {
+    const hit = jointAt(previewCanvasPoint(event))
+    if (hit) {
+      event.preventDefault()
+      boneDragId = hit
+      boneHoverId = hit
+      updatePreviewCursor()
+      try {
+        previewCanvas.setPointerCapture(event.pointerId)
+      } catch {
+        // Pointer capture is best-effort; window listeners still end the drag.
+      }
+      return
+    }
+  }
+  if (event.button === 0 && previewZoom === 1) return
   event.preventDefault()
-  boneDragId = hit
-  boneHoverId = hit
-  previewCanvas.style.cursor = 'grabbing'
+  previewPanDrag = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    panX: previewPan.x,
+    panY: previewPan.y
+  }
+  updatePreviewCursor()
   try {
     previewCanvas.setPointerCapture(event.pointerId)
   } catch {
-    // Pointer capture is best-effort; window listeners still end the drag.
+    // Pointer capture is best-effort; window listeners still end the pan.
   }
 })
 
 previewCanvas.addEventListener('pointermove', (event) => {
-  if (!boneEditMode || !currentPack) return
+  if (!currentPack) return
+  if (previewPanDrag) {
+    if (event.pointerId !== previewPanDrag.pointerId) return
+    previewPan = clampPreviewPan(
+      previewPanDrag.panX + event.clientX - previewPanDrag.startX,
+      previewPanDrag.panY + event.clientY - previewPanDrag.startY
+    )
+    syncPreviewView()
+    return
+  }
+  if (!boneEditMode) return
   const point = previewCanvasPoint(event)
   if (boneDragId) {
     const { scale, originX, originY } = previewView
@@ -2232,18 +2579,29 @@ previewCanvas.addEventListener('pointermove', (event) => {
     return
   }
   const hit = jointAt(point)
-  if (hit !== boneHoverId) boneHoverId = hit
-  previewCanvas.style.cursor = hit ? 'grab' : 'default'
+  if (hit !== boneHoverId) {
+    boneHoverId = hit
+    updatePreviewCursor()
+  }
 })
 
-previewCanvas.addEventListener('pointerup', endBoneDrag)
-previewCanvas.addEventListener('pointercancel', endBoneDrag)
-previewCanvas.addEventListener('pointerleave', () => {
-  if (boneDragId) return
-  boneHoverId = null
-  previewCanvas.style.cursor = 'default'
+previewCanvas.addEventListener('pointerup', (event) => {
+  endPreviewPan(event)
+  endBoneDrag()
 })
-window.addEventListener('pointerup', () => {
+previewCanvas.addEventListener('pointercancel', (event) => {
+  endPreviewPan(event)
+  endBoneDrag()
+})
+previewCanvas.addEventListener('pointerleave', () => {
+  if (boneDragId || previewPanDrag) return
+  if (boneHoverId) {
+    boneHoverId = null
+    updatePreviewCursor()
+  }
+})
+window.addEventListener('pointerup', (event) => {
+  endPreviewPan(event)
   if (boneDragId) endBoneDrag()
 })
 
@@ -2286,6 +2644,22 @@ petName.addEventListener('input', () => {
 
 window.petApi.onSettingsChanged((settings) => applyLanguage(settings.language))
 window.petApi.onOpenTutorial(() => openTutorial())
+window.petApi.onPetsChanged(() => {
+  void handlePetsChanged()
+})
+
+async function handlePetsChanged(): Promise<void> {
+  await refreshPetList()
+  if (currentPack && !savedPets.some((pet) => pet.id === currentPack?.id)) {
+    const active = await window.petApi.getActivePet()
+    if (active) {
+      await setPack(active)
+      renderPetList()
+    } else {
+      showUploadState()
+    }
+  }
+}
 
 async function init(): Promise<void> {
   try {

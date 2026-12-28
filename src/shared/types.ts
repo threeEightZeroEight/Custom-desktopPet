@@ -175,6 +175,7 @@ export interface PetApi {
   onPetCommand(callback: (command: PetCommand) => void): () => void
   onSettingsChanged(callback: (settings: PetSettings) => void): () => void
   onOpenTutorial(callback: () => void): () => void
+  onPetsChanged(callback: () => void): () => void
 }
 
 declare global {

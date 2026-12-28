@@ -16,6 +16,7 @@ export const IPC = {
   petsSave: 'pets:save',
   petsActivate: 'pets:activate',
   petsDelete: 'pets:delete',
+  petsChanged: 'pets:changed',
   filesImport: 'files:import',
   filesUndo: 'files:undo-last-import',
   filesOpen: 'files:open',

@@ -61,6 +61,11 @@ const api: PetApi = {
     const listener = () => callback()
     ipcRenderer.on(IPC.studioTutorial, listener)
     return () => ipcRenderer.removeListener(IPC.studioTutorial, listener)
+  },
+  onPetsChanged: (callback) => {
+    const listener = () => callback()
+    ipcRenderer.on(IPC.petsChanged, listener)
+    return () => ipcRenderer.removeListener(IPC.petsChanged, listener)
   }
 }
 

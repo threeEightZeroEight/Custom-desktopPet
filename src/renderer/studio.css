@@ -447,7 +447,7 @@ input:focus-visible,
   font-size: 18px;
   line-height: 1;
   cursor: pointer;
-  opacity: 0;
+  opacity: 0.45;
   transition: opacity 0.14s ease, background 0.14s ease;
 }
 
@@ -1018,9 +1018,38 @@ input:focus-visible,
   font-size: 11px;
 }
 
-.preview-meta .bone-align {
+.preview-meta .zoom-tools {
   margin-left: auto;
+}
+
+.preview-meta .bone-align {
   flex: 0 0 auto;
+}
+
+.zoom-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.zoom-tools .chip-btn {
+  height: 22px;
+  font-family: var(--font-condensed);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+
+.zoom-tools .zoom-btn {
+  width: 24px;
+  padding: 0;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.zoom-tools .zoom-value {
+  min-width: 48px;
+  padding: 0 6px;
 }
 
 .preview-stage.bone-mode canvas {
@@ -1801,6 +1830,12 @@ input:focus-visible,
   font-size: 11.5px;
 }
 
+.slice-zoom-hint {
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
 .slice-readout {
   color: #fff;
   font-family: var(--font-condensed);
@@ -1811,12 +1846,13 @@ input:focus-visible,
 
 .slice-stage {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   align-items: center;
   justify-content: center;
-  min-height: 220px;
+  height: clamp(220px, 46vh, 430px);
+  min-height: 200px;
   max-height: 54vh;
-  overflow: auto;
+  overflow: hidden;
   padding: 10px;
 }
 
@@ -1826,6 +1862,18 @@ input:focus-visible,
   overflow: hidden;
   cursor: crosshair;
   touch-action: none;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.slice-stage.pan-ready,
+.slice-stage.pan-ready .slice-wrap {
+  cursor: grab;
+}
+
+.slice-stage.panning,
+.slice-stage.panning .slice-wrap {
+  cursor: grabbing;
 }
 
 .slice-wrap canvas {

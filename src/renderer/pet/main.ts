@@ -1183,6 +1183,7 @@ window.addEventListener('drop', async (event) => {
 
 window.petApi.onPetUpdated((pack) => {
   if (pack) void loadPack(pack)
+  else void loadPack(createDefaultPack())
 })
 
 window.petApi.onPetCommand((command) => {
