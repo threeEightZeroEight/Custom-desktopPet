@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { PetPack, PetPart } from '../src/shared/types'
 import { analyzeImageData, buildRigFromParts, randomizePack } from '../src/renderer/shared/imagePipeline'
 import { buildPose } from '../src/renderer/shared/animation'
+import { boneWorldPositions } from '../src/renderer/shared/rigEditing'
 
 function makeCharacterImage(width = 200, height = 300): ImageData {
   const data = new Uint8ClampedArray(width * height * 4)
@@ -185,6 +186,52 @@ describe('local heuristic image pipeline', () => {
     expect(rig.slots.find((slot) => slot.id === 'slot-torso')?.bone).toBe('torso')
     expect(rig.fitScore).toBe(analysis.fitScore)
     expect(rig.height).toBe(300)
+  })
+
+  it('anchors joints to the spots where each part meets the body', () => {
+    const analysis = analyzeImageData(makeCharacterImage())
+    const parts: PetPart[] = analysis.parts.map((part) => ({
+      id: `part-${part.label}`,
+      label: part.label,
+      dataUrl: 'data:image/png;base64,',
+      width: part.rect.width,
+      height: part.rect.height
+    }))
+    const rig = buildRigFromParts(parts, analysis.parts, analysis.bbox, analysis.fitScore, analysis.notes)
+    const worlds = boneWorldPositions(rig.bones)
+    const scale = Math.min(300 / analysis.bbox.height, 320 / analysis.bbox.width)
+    const mapX = (x: number) => (x - (analysis.bbox.x + analysis.bbox.width / 2)) * scale
+    const mapY = (y: number) => (y - (analysis.bbox.y + analysis.bbox.height)) * scale
+    const rectOf = (label: string) => {
+      const raw = analysis.parts.find((part) => part.label === label)!
+      return {
+        x: mapX(raw.rect.x),
+        y: mapY(raw.rect.y),
+        width: raw.rect.width * scale,
+        height: raw.rect.height * scale
+      }
+    }
+    const torso = rectOf('torso')
+    const head = rectOf('head')
+    const armL = rectOf('armL')
+    const armR = rectOf('armR')
+    const legL = rectOf('legL')
+    const legR = rectOf('legR')
+
+    expect(worlds.get('torso')!.x).toBeCloseTo(torso.x + torso.width / 2, 5)
+    expect(worlds.get('torso')!.y).toBeCloseTo(torso.y + torso.height, 5)
+    expect(worlds.get('head')!.x).toBeCloseTo(head.x + head.width / 2, 5)
+    expect(worlds.get('head')!.y).toBeCloseTo(head.y + head.height - Math.min(6, head.height * 0.06), 5)
+    // Arms hinge on their inner edge, next to the torso rather than far outside it.
+    expect(worlds.get('armL')!.x).toBeCloseTo(armL.x + armL.width, 5)
+    expect(worlds.get('armR')!.x).toBeCloseTo(armR.x, 5)
+    expect(Math.abs(worlds.get('armL')!.y - torso.y)).toBeLessThan(torso.height)
+    expect(Math.abs(worlds.get('armR')!.y - torso.y)).toBeLessThan(torso.height)
+    // Legs hinge at the top of each leg part, close to the bottom of the torso.
+    expect(worlds.get('legL')!.x).toBeCloseTo(legL.x + legL.width / 2, 5)
+    expect(worlds.get('legL')!.y).toBeCloseTo(legL.y + Math.min(4, legL.height * 0.04), 5)
+    expect(worlds.get('legR')!.x).toBeCloseTo(legR.x + legR.width / 2, 5)
+    expect(worlds.get('legR')!.y).toBeCloseTo(legR.y + Math.min(4, legR.height * 0.04), 5)
   })
 
   it('randomizes slots for the abstract mode without touching parts', () => {

@@ -1144,25 +1144,61 @@ export function buildRigFromParts(
   const legLRect = designRect('legL')
   const legRRect = designRect('legR')
 
-  const hipY = torsoRect ? torsoRect.y + torsoRect.height : mapY(bbox.y + bbox.height * 0.68)
-  const neckY = headRect ? headRect.y + headRect.height : mapY(bbox.y + bbox.height * 0.34)
-  const torsoTop = torsoRect ? torsoRect.y : neckY
+  const torsoBottom = torsoRect ? torsoRect.y + torsoRect.height : mapY(bbox.y + bbox.height * 0.68)
+  const torsoCenterX = torsoRect ? torsoRect.x + torsoRect.width / 2 : 0
+  const torsoCenterY = torsoRect
+    ? torsoRect.y + torsoRect.height / 2
+    : torsoBottom - DESIGN_HEIGHT * 0.1
+  const torsoTop = torsoRect
+    ? torsoRect.y
+    : headRect
+      ? headRect.y + headRect.height
+      : torsoBottom - DESIGN_HEIGHT * 0.2
   const torsoLeft = torsoRect ? torsoRect.x : -DESIGN_WIDTH * 0.22
   const torsoRight = torsoRect ? torsoRect.x + torsoRect.width : DESIGN_WIDTH * 0.22
-  const shoulderY = torsoTop + (hipY - torsoTop) * 0.12
-  const armLX = armLRect ? armLRect.x + armLRect.width / 2 : torsoLeft
-  const armRX = armRRect ? armRRect.x + armRRect.width / 2 : torsoRight
-  const legLX = legLRect ? legLRect.x + legLRect.width / 2 : -DESIGN_WIDTH * 0.11
-  const legRX = legRRect ? legRRect.x + legRRect.width / 2 : DESIGN_WIDTH * 0.11
+
+  const headJoint = headRect
+    ? {
+        x: headRect.x + headRect.width / 2,
+        y: headRect.y + headRect.height - Math.min(6, headRect.height * 0.06)
+      }
+    : { x: torsoCenterX, y: mapY(bbox.y + bbox.height * 0.34) }
+
+  // Arms hinge from the inner edge where they meet the torso, at whichever end
+  // of the arm sits closer to the torso centre (hanging arms at the top, arms
+  // held up at the bottom).
+  const armJoint = (rect: Rect | null, side: 'L' | 'R'): { x: number; y: number } | null => {
+    if (!rect) return null
+    const innerX = side === 'L' ? rect.x + rect.width : rect.x
+    const top = rect.y
+    const bottom = rect.y + rect.height
+    const inset = Math.min(6, rect.height * 0.08)
+    if (Math.abs(top - torsoCenterY) <= Math.abs(bottom - torsoCenterY)) {
+      return { x: innerX, y: top + inset }
+    }
+    return { x: innerX, y: bottom - inset }
+  }
+  const armLJoint = armJoint(armLRect, 'L') ?? { x: torsoLeft, y: torsoTop }
+  const armRJoint = armJoint(armRRect, 'R') ?? { x: torsoRight, y: torsoTop }
+
+  const legJoint = (rect: Rect | null, side: 'L' | 'R'): { x: number; y: number } =>
+    rect
+      ? { x: rect.x + rect.width / 2, y: rect.y + Math.min(4, rect.height * 0.04) }
+      : {
+          x: side === 'L' ? -DESIGN_WIDTH * 0.11 : DESIGN_WIDTH * 0.11,
+          y: torsoBottom
+        }
+  const legLJoint = legJoint(legLRect, 'L')
+  const legRJoint = legJoint(legRRect, 'R')
 
   const world: Record<string, { x: number; y: number; parent: string | null }> = {
     root: { x: 0, y: 0, parent: null },
-    torso: { x: 0, y: hipY, parent: 'root' },
-    head: { x: 0, y: neckY, parent: 'torso' },
-    armL: { x: armLX, y: shoulderY, parent: 'torso' },
-    armR: { x: armRX, y: shoulderY, parent: 'torso' },
-    legL: { x: legLX, y: hipY, parent: 'root' },
-    legR: { x: legRX, y: hipY, parent: 'root' }
+    torso: { x: torsoCenterX, y: torsoBottom, parent: 'root' },
+    head: { x: headJoint.x, y: headJoint.y, parent: 'torso' },
+    armL: { x: armLJoint.x, y: armLJoint.y, parent: 'torso' },
+    armR: { x: armRJoint.x, y: armRJoint.y, parent: 'torso' },
+    legL: { x: legLJoint.x, y: legLJoint.y, parent: 'root' },
+    legR: { x: legRJoint.x, y: legRJoint.y, parent: 'root' }
   }
   const order = ['root', 'torso', 'head', 'armL', 'armR', 'legL', 'legR']
   const bones: RigBone[] = order.map((id) => {
@@ -1405,21 +1441,21 @@ export function createDefaultPack(): PetPack {
 
   const bones: RigBone[] = [
     { id: 'root', parent: null, x: 0, y: 0 },
-    { id: 'torso', parent: 'root', x: 0, y: -132 },
-    { id: 'head', parent: 'torso', x: 0, y: -92 },
-    { id: 'armL', parent: 'torso', x: -72, y: 0 },
-    { id: 'armR', parent: 'torso', x: 72, y: 0 },
-    { id: 'legL', parent: 'root', x: -32, y: -72 },
-    { id: 'legR', parent: 'root', x: 32, y: -72 }
+    { id: 'torso', parent: 'root', x: 0, y: -65 },
+    { id: 'head', parent: 'torso', x: 0, y: -97 },
+    { id: 'armL', parent: 'torso', x: -66, y: -107 },
+    { id: 'armR', parent: 'torso', x: 66, y: -107 },
+    { id: 'legL', parent: 'root', x: -32, y: -70 },
+    { id: 'legR', parent: 'root', x: 32, y: -70 }
   ]
 
   const slots: RigSlot[] = [
-    { id: 'slot-torso', bone: 'torso', partId: 'part-torso', x: 0, y: 2, z: 20 },
-    { id: 'slot-head', bone: 'head', partId: 'part-head', x: 0, y: 8, z: 40 },
-    { id: 'slot-armL', bone: 'armL', partId: 'part-armL', x: -8, y: 6, z: 30 },
-    { id: 'slot-armR', bone: 'armR', partId: 'part-armR', x: 8, y: 6, z: 31 },
-    { id: 'slot-legL', bone: 'legL', partId: 'part-legL', x: -2, y: 34, z: 10 },
-    { id: 'slot-legR', bone: 'legR', partId: 'part-legR', x: 2, y: 34, z: 11 },
+    { id: 'slot-torso', bone: 'torso', partId: 'part-torso', x: 0, y: -65, z: 20 },
+    { id: 'slot-head', bone: 'head', partId: 'part-head', x: 0, y: -54, z: 40 },
+    { id: 'slot-armL', bone: 'armL', partId: 'part-armL', x: -14, y: 46, z: 30 },
+    { id: 'slot-armR', bone: 'armR', partId: 'part-armR', x: 14, y: 46, z: 31 },
+    { id: 'slot-legL', bone: 'legL', partId: 'part-legL', x: -2, y: 32, z: 10 },
+    { id: 'slot-legR', bone: 'legR', partId: 'part-legR', x: 2, y: 32, z: 11 },
     { id: 'slot-eyeL', bone: 'head', partId: 'part-eyeL', x: -30, y: 6, z: 50 },
     { id: 'slot-eyeR', bone: 'head', partId: 'part-eyeR', x: 30, y: 6, z: 51 },
     { id: 'slot-mouth', bone: 'head', partId: 'part-mouth', x: 0, y: 34, z: 52 }

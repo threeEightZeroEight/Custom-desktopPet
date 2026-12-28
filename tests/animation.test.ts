@@ -86,6 +86,25 @@ describe('pet animation clips', () => {
     expect(isOneShotState('sleep')).toBe(false)
   })
 
+  it('lifts the screen-left arm with positive rotation and the screen-right arm with negative rotation', () => {
+    const lifted: Array<[PetState, number]> = [
+      ['fall', 0.3],
+      ['react', 0.35],
+      ['wave', 0.6],
+      ['dance', 0.4],
+      ['dance', 1.2],
+      ['jump', ANIMATION_DURATIONS.jump / 2],
+      ['spin', 0.5],
+      ['stretch', ANIMATION_DURATIONS.stretch / 2],
+      ['sneeze', 0.3]
+    ]
+    for (const [state, time] of lifted) {
+      const pose = buildPose(rig, state, time, 0)
+      expect(pose.bones.armL?.rot ?? 0, `${state}@${time} armL`).toBeGreaterThan(0.05)
+      expect(pose.bones.armR?.rot ?? 0, `${state}@${time} armR`).toBeLessThan(-0.05)
+    }
+  })
+
   it('adds more chaos to bones and slots as abstract level rises', () => {
     const calm = buildPose(rig, 'idle', 1.3, 0)
     const wild = buildPose(rig, 'idle', 1.3, 100)

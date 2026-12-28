@@ -120,8 +120,8 @@ function drawSkinnedSlot(
   const imgH = image.naturalHeight || image.height
   if (!imgW || !imgH) return
 
-  const cols = Math.max(2, Math.min(5, Math.ceil(part.width / 30)))
-  const rows = Math.max(2, Math.min(6, Math.ceil(part.height / 30)))
+  const cols = Math.max(2, Math.min(8, Math.ceil(part.width / 24)))
+  const rows = Math.max(2, Math.min(10, Math.ceil(part.height / 24)))
   const points: MeshPoint[] = []
   let maxDeviation = 0
   for (let j = 0; j <= rows; j++) {

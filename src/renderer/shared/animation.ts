@@ -95,8 +95,8 @@ function applyClip(rig: PetRig, pose: Pose, state: PetState, time: number): void
 
   if (state === 'fall') {
     root.rot = Math.sin(time * 9) * 0.14
-    armL.rot = -0.85 + Math.sin(time * 10) * 0.2
-    armR.rot = 0.85 - Math.sin(time * 10) * 0.2
+    armL.rot = 0.85 + Math.sin(time * 10) * 0.2
+    armR.rot = -0.85 - Math.sin(time * 10) * 0.2
     legL.rot = Math.sin(time * 8) * 0.3
     legR.rot = -Math.sin(time * 8) * 0.3
     head.rot = Math.sin(time * 7) * 0.08
@@ -123,8 +123,8 @@ function applyClip(rig: PetRig, pose: Pose, state: PetState, time: number): void
     const k = Math.sin(Math.min(1, time / 0.7) * Math.PI)
     head.rot = Math.sin(time * 15) * 0.1
     head.dy = -k * 6
-    armL.rot = -0.7 * k
-    armR.rot = 0.7 * k
+    armL.rot = 0.7 * k
+    armR.rot = -0.7 * k
     legL.rot = Math.sin(time * 12) * 0.12 * k
     legR.rot = -Math.sin(time * 12) * 0.12 * k
     eyeL.sy = 1 + k * 0.25
@@ -149,8 +149,8 @@ function applyClip(rig: PetRig, pose: Pose, state: PetState, time: number): void
     root.dy = Math.sin(time * 4.2) * 1.6
     torso.rot = Math.sin(time * 3.1) * 0.035
     head.rot = Math.sin(time * 6.2) * 0.07
-    armR.rot = 2.05 + Math.sin(time * 11) * 0.38
-    armL.rot = -0.12 + Math.sin(time * 4.2) * 0.05
+    armR.rot = -2.05 + Math.sin(time * 11) * 0.38
+    armL.rot = 0.12 + Math.sin(time * 4.2) * 0.05
     legL.rot = 0.04
     legR.rot = -0.04
     eyeL.sy = 1
@@ -168,8 +168,8 @@ function applyClip(rig: PetRig, pose: Pose, state: PetState, time: number): void
     root.rot = Math.sin(phase * 0.5) * 0.06
     torso.rot = sway * 0.12
     head.rot = -sway * 0.11
-    armL.rot = -1.75 + sway * 0.55
-    armR.rot = 1.75 + sway * 0.55
+    armL.rot = 1.75 + sway * 0.55
+    armR.rot = -1.75 + sway * 0.55
     legL.rot = sway * 0.32
     legR.rot = -sway * 0.32
     eyeL.sy = 0.8 + Math.abs(sway) * 0.2
@@ -183,8 +183,8 @@ function applyClip(rig: PetRig, pose: Pose, state: PetState, time: number): void
     root.dy = -k * 46
     root.sy = 1 + k * 0.06
     root.sx = 1 - k * 0.03
-    armL.rot = -1.9 * k
-    armR.rot = 1.9 * k
+    armL.rot = 1.9 * k
+    armR.rot = -1.9 * k
     legL.rot = 0.38 * k
     legR.rot = -0.38 * k
     head.dy = -k * 5
@@ -200,8 +200,8 @@ function applyClip(rig: PetRig, pose: Pose, state: PetState, time: number): void
     const eased = p * p * (3 - 2 * p)
     root.rot = eased * Math.PI * 2
     root.dy = -Math.sin(p * Math.PI) * 22
-    armL.rot = -1.05
-    armR.rot = 1.05
+    armL.rot = 1.05
+    armR.rot = -1.05
     legL.rot = 0.12
     legR.rot = -0.12
     eyeL.sy = 1.15
@@ -216,8 +216,8 @@ function applyClip(rig: PetRig, pose: Pose, state: PetState, time: number): void
     torso.sy = 1 + k * 0.09
     head.dy = -k * 4
     head.rot = -0.08 * k
-    armL.rot = -2.3 * k
-    armR.rot = 2.3 * k
+    armL.rot = 2.3 * k
+    armR.rot = -2.3 * k
     legL.rot = 0.05 * k
     legR.rot = -0.05 * k
     eyeL.sy = 1 - k * 0.72
@@ -258,8 +258,8 @@ function applyClip(rig: PetRig, pose: Pose, state: PetState, time: number): void
       head.rot = 0.3 * k
       head.dy = 7 * k
       torso.rot = 0.1 * k
-      armL.rot = -1.0 * k
-      armR.rot = 1.0 * k
+      armL.rot = 1.0 * k
+      armR.rot = -1.0 * k
       legL.rot = 0.18 * k
       legR.rot = -0.18 * k
       eyeL.sy = 1 + 0.35 * k
